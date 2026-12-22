@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     default_seed: int = 41
     max_concurrency: PositiveInt = 4
     provider_max_concurrency: PositiveInt = 2
+    model_registry_json: str | None = None
+    fallback_model_id: str | None = None
+    max_provider_retries: int = Field(default=3, ge=0, le=10)
+    retry_backoff_seconds: float = Field(default=0.5, ge=0.0, le=30.0)
+    http_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
 
 
 @lru_cache
