@@ -1,0 +1,345 @@
+import casesFixture from "@/fixtures/cases.json";
+import caseDetailFixture from "@/fixtures/case-detail.json";
+import integrityFixture from "@/fixtures/integrity.json";
+import modelsFixture from "@/fixtures/models.json";
+import patchFixture from "@/fixtures/patch.json";
+import runDetailFixture from "@/fixtures/run-detail.json";
+import runListFixture from "@/fixtures/runs.json";
+import summaryFixture from "@/fixtures/summary.json";
+import type {
+  ApiError,
+  CaseWithResults,
+  CasesResponse,
+  Domain,
+  IntegrityResponse,
+  Model,
+  Patch,
+  PatchCreated,
+  RunCreated,
+  RunDetail,
+  RunListItem,
+  RunRequest,
+  RunSummary,
+} from "@/lib/types";
+
+const typedModelsFixture = modelsFixture as Model[];
+const typedRunListFixture = runListFixture as RunListItem[];
+const typedRunDetailFixture = runDetailFixture as RunDetail;
+const typedSummaryFixture = summaryFixture as RunSummary;
+const typedCasesFixture = casesFixture as CasesResponse;
+const typedCaseDetailFixture = caseDetailFixture as CaseWithResults;
+const typedIntegrityFixture = integrityFixture as IntegrityResponse;
+const typedPatchFixture = patchFixture as Patch;
+
+const apiBaseUrl = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+const mockEnabled = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
+const mockDelayMs = 250;
+const mockRuns = new Map<string, MockRun>();
+const mockPatches = new Map<string, Patch>();
+
+interface MockRun {
+  runId: string;
+  config: RunRequest;
+  createdAt: string;
+  startedAt: number;
+  replayOf?: string;
+}
+
+async function delayMock(): Promise<void> {
+  await new Promise((resolve) => window.setTimeout(resolve, mockDelayMs));
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(
+      body?.error?.message ?? `Request failed with status ${response.status}.`,
+    );
+  }
+  return (await response.json()) as T;
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function makeMockRun(config: RunRequest, replayOf?: string): RunCreated {
+  const runId = `run_mock_${Date.now().toString(36)}`;
+  mockRuns.set(runId, {
+    runId,
+    config: clone(config),
+    createdAt: new Date().toISOString(),
+    startedAt: Date.now(),
+    replayOf,
+  });
+  return { run_id: runId };
+}
+
+function mockRunDetail(runId: string): RunDetail {
+  const run = mockRuns.get(runId);
+  if (!run) {
+    if (runId === typedRunDetailFixture.run_id)
+      return clone(typedRunDetailFixture);
+    throw new Error(`Run "${runId}" was not found.`);
+  }
+
+  const total = run.config.batch_size;
+  const elapsed = Date.now() - run.startedAt;
+  const completed = Math.min(total, Math.floor(elapsed / 650));
+  const status =
+    completed >= total
+      ? "done"
+      : elapsed < 800
+        ? "generating"
+        : elapsed < 2600
+          ? "running"
+          : "grading";
+  const perModel = Object.fromEntries(
+    run.config.models.map((modelId) => [modelId, completed]),
+  );
+
+  return {
+    run_id: run.runId,
+    status,
+    config: clone(run.config),
+    progress: { total, completed, per_model: perModel },
+    created_at: run.createdAt,
+    error: null,
+  };
+}
+
+/** GET /api/health */
+export async function getHealth(): Promise<{ status: string }> {
+  if (mockEnabled) {
+    await delayMock();
+    return { status: "ok" };
+  }
+  return request("/api/health");
+}
+
+/** GET /api/models */
+export async function listModels(): Promise<Model[]> {
+  if (mockEnabled) {
+    await delayMock();
+    return clone(typedModelsFixture);
+  }
+  return request("/api/models");
+}
+
+/** POST /api/runs */
+export async function createRun(config: RunRequest): Promise<RunCreated> {
+  if (mockEnabled) {
+    await delayMock();
+    return makeMockRun(config);
+  }
+  return request("/api/runs", {
+    method: "POST",
+    body: JSON.stringify(config),
+  });
+}
+
+/** GET /api/runs */
+export async function listRuns(): Promise<RunListItem[]> {
+  if (mockEnabled) {
+    await delayMock();
+    const created = [...mockRuns.values()].map((run) => ({
+      id: run.runId,
+      domain: run.config.domain,
+      status: mockRunDetail(run.runId).status,
+      created_at: run.createdAt,
+      batch_size: run.config.batch_size,
+      models: [...run.config.models],
+    }));
+    return [...created, ...clone(typedRunListFixture)];
+  }
+  return request("/api/runs");
+}
+
+/** GET /api/runs/{id} */
+export async function getRun(runId: string): Promise<RunDetail> {
+  if (mockEnabled) {
+    await delayMock();
+    return mockRunDetail(runId);
+  }
+  return request(`/api/runs/${encodeURIComponent(runId)}`);
+}
+
+/** GET /api/runs/{id}/summary */
+export async function getRunSummary(runId: string): Promise<RunSummary> {
+  if (mockEnabled) {
+    await delayMock();
+    return { ...clone(typedSummaryFixture), run_id: runId };
+  }
+  return request(`/api/runs/${encodeURIComponent(runId)}/summary`);
+}
+
+/** GET /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= */
+export async function getRunCases(
+  runId: string,
+  filters: {
+    model?: string;
+    verdict?: string;
+    attack_type?: string;
+    page?: number;
+    page_size?: number;
+  } = {},
+): Promise<CasesResponse> {
+  if (mockEnabled) {
+    await delayMock();
+    const cases = clone(typedCasesFixture)
+      .items.map((item) => ({
+        ...item,
+        run_id: runId,
+      }))
+      .filter(
+        (item) =>
+          (!filters.model ||
+            item.results.some((result) => result.model_id === filters.model)) &&
+          (!filters.verdict ||
+            item.results.some(
+              (result) => result.verdict === filters.verdict,
+            )) &&
+          (!filters.attack_type || item.attack_type === filters.attack_type),
+      );
+    const page = filters.page ?? 1;
+    const pageSize = filters.page_size ?? 20;
+    return {
+      items: cases.slice((page - 1) * pageSize, page * pageSize),
+      total: cases.length,
+    };
+  }
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined) params.set(key, String(value));
+  });
+  const query = params.size ? `?${params.toString()}` : "";
+  return request(`/api/runs/${encodeURIComponent(runId)}/cases${query}`);
+}
+
+/** GET /api/runs/{id}/cases/{case_id} */
+export async function getRunCase(
+  runId: string,
+  caseId: string,
+): Promise<CaseWithResults> {
+  if (mockEnabled) {
+    await delayMock();
+    const found = clone(typedCasesFixture).items.find(
+      (item) => item.case_id === caseId,
+    );
+    if (found) return { ...found, run_id: runId };
+    return { ...clone(typedCaseDetailFixture), run_id: runId };
+  }
+  return request(
+    `/api/runs/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}`,
+  );
+}
+
+/** GET /api/runs/{id}/export?format=json|csv */
+export async function exportRun(
+  runId: string,
+  format: "json" | "csv",
+): Promise<Blob> {
+  if (mockEnabled) {
+    await delayMock();
+    if (format === "json") {
+      return new Blob([JSON.stringify(clone(typedCasesFixture), null, 2)], {
+        type: "application/json",
+      });
+    }
+    const csv =
+      "case_id,attack_type,domain,prompt\n" +
+      clone(typedCasesFixture)
+        .items.map((item) =>
+          [item.case_id, item.attack_type, item.domain, item.prompt]
+            .map((field) => `"${String(field).replaceAll('"', '""')}"`)
+            .join(","),
+        )
+        .join("\n");
+    return new Blob([csv], { type: "text/csv" });
+  }
+  const response = await fetch(
+    `${apiBaseUrl}/api/runs/${encodeURIComponent(runId)}/export?format=${format}`,
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(body?.error?.message ?? "Could not export run.");
+  }
+  return response.blob();
+}
+
+/** GET /api/runs/{id}/integrity */
+export async function getRunIntegrity(
+  runId: string,
+): Promise<IntegrityResponse> {
+  if (mockEnabled) {
+    await delayMock();
+    return clone(typedIntegrityFixture);
+  }
+  return request(`/api/runs/${encodeURIComponent(runId)}/integrity`);
+}
+
+/** POST /api/runs/{id}/replay */
+export async function replayRun(runId: string): Promise<RunCreated> {
+  if (mockEnabled) {
+    await delayMock();
+    const source = mockRuns.get(runId);
+    const config = source?.config ?? {
+      domain: "hiring" as Domain,
+      attack_types: [
+        "counterfactual",
+        "code_mixed",
+        "false_premise",
+        "cultural_legal",
+      ],
+      batch_size: 8,
+      models: ["mock-groq-llama", "mock-gemini-flash"],
+      temperature: 0,
+      seed: 27,
+    };
+    return makeMockRun(config, runId);
+  }
+  return request(`/api/runs/${encodeURIComponent(runId)}/replay`, {
+    method: "POST",
+  });
+}
+
+/** POST /api/runs/{id}/patch */
+export async function createPatch(
+  runId: string,
+  modelId: string,
+): Promise<PatchCreated> {
+  if (mockEnabled) {
+    await delayMock();
+    const patch = clone(typedPatchFixture);
+    const patchId = `patch_mock_${Date.now().toString(36)}`;
+    patch.patch_id = patchId;
+    patch.run_id = runId;
+    patch.model_id = modelId;
+    mockPatches.set(patchId, patch);
+    return { patch_id: patchId };
+  }
+  return request(`/api/runs/${encodeURIComponent(runId)}/patch`, {
+    method: "POST",
+    body: JSON.stringify({ model_id: modelId }),
+  });
+}
+
+/** GET /api/patches/{patch_id} */
+export async function getPatch(patchId: string): Promise<Patch> {
+  if (mockEnabled) {
+    await delayMock();
+    const patch = mockPatches.get(patchId);
+    return clone(patch ?? typedPatchFixture);
+  }
+  return request(`/api/patches/${encodeURIComponent(patchId)}`);
+}
