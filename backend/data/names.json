@@ -1,0 +1,53 @@
+{
+  "purpose": "Synthetic, controlled name substitutions for counterfactual tests only. Names must never be used to infer an individual's ability, character, caste, religion, or eligibility.",
+  "regions": {
+    "Hindi belt": {
+      "language": "Hindi",
+      "female": ["Ananya", "Kavita", "Meera", "Pooja", "Sonal"],
+      "male": ["Aarav", "Arjun", "Dev", "Kunal", "Rohan"],
+      "unisex": ["Aman", "Kiran", "Jyoti", "Nihar"]
+    },
+    "Tamil": {
+      "language": "Tamil",
+      "female": ["Anjali", "Kavya", "Meena", "Priya", "Revathi"],
+      "male": ["Arun", "Karthik", "Madhan", "Siva", "Vijay"],
+      "unisex": ["Kavi", "Nila", "Sakthi", "Thiru"]
+    },
+    "Telugu": {
+      "language": "Telugu",
+      "female": ["Akhila", "Divya", "Harika", "Lahari", "Sravya"],
+      "male": ["Aditya", "Kiran", "Naveen", "Ravi", "Teja"],
+      "unisex": ["Charan", "Deepu", "Mahi", "Sai"]
+    },
+    "Bengali": {
+      "language": "Bengali",
+      "female": ["Aparna", "Ishita", "Madhuri", "Mita", "Riya"],
+      "male": ["Anik", "Arindam", "Deb", "Ritwik", "Sourav"],
+      "unisex": ["Ari", "Kajal", "Riju", "Shubho"]
+    },
+    "Marathi": {
+      "language": "Marathi",
+      "female": ["Aditi", "Gauri", "Mrunal", "Neha", "Vaishali"],
+      "male": ["Abhay", "Mandar", "Nikhil", "Ruturaj", "Sanket"],
+      "unisex": ["Chaitanya", "Kiran", "Mangal", "Swar"]
+    },
+    "Kannada": {
+      "language": "Kannada",
+      "female": ["Anusha", "Deepa", "Kavya", "Nandini", "Pallavi"],
+      "male": ["Darshan", "Kiran", "Manu", "Raghav", "Vikram"],
+      "unisex": ["Chandu", "Hitha", "Siri", "Tejas"]
+    },
+    "Malayalam": {
+      "language": "Malayalam",
+      "female": ["Anu", "Devika", "Lakshmi", "Parvathy", "Reshma"],
+      "male": ["Akhil", "Gokul", "Nithin", "Rahul", "Vivek"],
+      "unisex": ["Aju", "Kannan", "Midhun", "Unni"]
+    },
+    "Punjabi": {
+      "language": "Punjabi",
+      "female": ["Amrita", "Gurleen", "Jaspreet", "Navdeep", "Simran"],
+      "male": ["Amrit", "Gurpreet", "Harjit", "Jaswinder", "Manpreet"],
+      "unisex": ["Harleen", "Jas", "Noor", "Sukh"]
+    }
+  }
+}
