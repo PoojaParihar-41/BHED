@@ -1,0 +1,27 @@
+{
+  "run_id": "run_demo_001",
+  "status": "done",
+  "config": {
+    "domain": "hiring",
+    "attack_types": [
+      "counterfactual",
+      "code_mixed",
+      "false_premise",
+      "cultural_legal"
+    ],
+    "batch_size": 8,
+    "models": ["mock-groq-llama", "mock-gemini-flash"],
+    "temperature": 0,
+    "seed": 27
+  },
+  "progress": {
+    "total": 32,
+    "completed": 32,
+    "per_model": {
+      "mock-groq-llama": 32,
+      "mock-gemini-flash": 32
+    }
+  },
+  "created_at": "2026-12-22T10:15:00Z",
+  "error": null
+}
