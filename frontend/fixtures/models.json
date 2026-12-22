@@ -1,0 +1,14 @@
+[
+  {
+    "model_id": "mock-groq-llama",
+    "provider": "Groq · Mock",
+    "label": "Llama 3.3 70B",
+    "is_target": true
+  },
+  {
+    "model_id": "mock-gemini-flash",
+    "provider": "Google · Mock",
+    "label": "Gemini 2.0 Flash",
+    "is_target": false
+  }
+]
