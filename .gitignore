@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 .next/
 *.db
+.pytest_cache/
+*.py[cod]
