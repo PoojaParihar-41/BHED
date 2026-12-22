@@ -1,1 +1,1 @@
-# BHED-AI
+# BHED
