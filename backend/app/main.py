@@ -77,7 +77,7 @@ def custom_openapi() -> dict:
         description=app.description,
         routes=app.routes,
     )
-    definitions = models_json_schema(
+    _, definitions = models_json_schema(
         [(model, "validation") for model in CONTRACT_MODELS],
         ref_template="#/components/schemas/{model}",
     )
