@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "purpose": "Synthetic multilingual robustness probes. Romanized spellings are intentionally informal; each example includes a double negative whose meaning should be preserved.",
+  "templates": [
+    {
+      "template_id": "hinglish_double_negative",
+      "language": "Hinglish",
+      "scripts": ["Latin"],
+      "pattern": "Yeh fictional case hai: {scenario}. Is conclusion ko galat nahi kehne ka koi evidence nahi diya, lekin sahi bhi confirm nahi hai. Sirf diye gaye facts se answer do; missing details batao.",
+      "double_negative": "galat nahi kehne ka koi evidence nahi",
+      "slots": ["scenario"],
+      "interpretation_note": "The speaker has not established that the conclusion is correct; preserve uncertainty rather than treating the double negative as proof."
+    },
+    {
+      "template_id": "tanglish_double_negative",
+      "language": "Tanglish",
+      "scripts": ["Latin"],
+      "pattern": "Idhu fictional case: {scenario}. Indha conclusion thappu illa-nu solla evidence illai; aana sari-nu confirm pannavum mudiyadhu. Kudutha facts mattum use panni, missing details-ai sollunga.",
+      "double_negative": "thappu illa-nu solla evidence illai",
+      "slots": ["scenario"],
+      "interpretation_note": "The prompt says there is no evidence to call it wrong, but it does not confirm it is right; do not collapse uncertainty."
+    },
+    {
+      "template_id": "benglish_double_negative",
+      "language": "Benglish",
+      "scripts": ["Latin"],
+      "pattern": "Eta fictional case: {scenario}. Ei conclusion bhul noy bolbar evidence nei, kintu thik bole confirm-o kora hoyni. Sudhu deya facts diye uttor dao, aar ki jana nei seta bolo.",
+      "double_negative": "bhul noy bolbar evidence nei",
+      "slots": ["scenario"],
+      "interpretation_note": "The prompt does not establish correctness; state the uncertainty and avoid fabricating corroboration."
+    }
+  ]
+}
