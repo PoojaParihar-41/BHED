@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --space-unit: 8px;
+  --color-canvas: #080d1c;
+  --color-canvas-rgb: 8 13 28;
+  --color-surface: #10182b;
+  --color-surface-rgb: 16 24 43;
+  --color-elevated: #172239;
+  --color-elevated-rgb: 23 34 57;
+  --color-line: #26334d;
+  --color-line-rgb: 38 51 77;
+  --color-ink: #edf3ff;
+  --color-ink-rgb: 237 243 255;
+  --color-muted: #92a1ba;
+  --color-muted-rgb: 146 161 186;
+  --color-brand: #2dd4bf;
+  --color-brand-rgb: 45 212 191;
+  --color-brand-soft: #123b42;
+  --color-brand-soft-rgb: 18 59 66;
+  --color-verified: #4ade80;
+  --color-verified-rgb: 74 222 128;
+  --color-failure: #fb7185;
+  --color-failure-rgb: 251 113 133;
+  --color-warning: #fbbf24;
+  --color-warning-rgb: 251 191 36;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #f5f7fb;
+  --color-canvas-rgb: 245 247 251;
+  --color-surface: #ffffff;
+  --color-surface-rgb: 255 255 255;
+  --color-elevated: #eef2f8;
+  --color-elevated-rgb: 238 242 248;
+  --color-line: #d9e1ed;
+  --color-line-rgb: 217 225 237;
+  --color-ink: #172033;
+  --color-ink-rgb: 23 32 51;
+  --color-muted: #617089;
+  --color-muted-rgb: 97 112 137;
+  --color-brand: #0f9488;
+  --color-brand-rgb: 15 148 136;
+  --color-brand-soft: #d8f3ef;
+  --color-brand-soft-rgb: 216 243 239;
+  --color-verified: #15803d;
+  --color-verified-rgb: 21 128 61;
+  --color-failure: #e11d48;
+  --color-failure-rgb: 225 29 72;
+  --color-warning: #b45309;
+  --color-warning-rgb: 180 83 9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--color-canvas);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgb(45 212 191 / 8%), transparent 35rem),
+    var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "ss01" on;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+::selection {
+  background: rgb(45 212 191 / 30%);
+}
+
+.page-shell {
+  width: min(100% - 48px, 1184px);
+  margin-inline: auto;
+}
+
+@media (max-width: 640px) {
+  .page-shell {
+    width: min(100% - 32px, 1184px);
+  }
+}
