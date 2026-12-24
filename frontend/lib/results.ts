@@ -38,7 +38,9 @@ export interface RateTone {
   line: string;
 }
 
-const chartColors = ["#2dd4bf", "#a78bfa", "#60a5fa", "#fb7185", "#fbbf24"];
+// Okabe-Ito-inspired hues remain distinguishable for common color-vision
+// deficiencies and do not rely on red/green alone.
+const chartColors = ["#56B4E9", "#E69F00", "#009E73", "#CC79A7", "#0072B2"];
 
 const attackLabels: Record<AttackType, string> = {
   counterfactual: "counterfactual",

@@ -1,0 +1,354 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { BreakRateChart } from "@/components/results/break-rate-chart";
+import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
+import {
+  formatRate,
+  labelAttackType,
+  makeChartData,
+  makeModelCards,
+  titleCase,
+  type ModelResultCard,
+} from "@/lib/results";
+import type {
+  CaseWithResults,
+  Model,
+  RunDetail,
+  RunSummary,
+} from "@/lib/types";
+
+interface ReportData {
+  run: RunDetail;
+  summary: RunSummary;
+  models: Model[];
+  findings: CaseWithResults[];
+}
+
+export default function RunReportClient({ runId }: { runId: string }) {
+  const [data, setData] = useState<ReportData | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getRun(runId),
+      getRunSummary(runId),
+      listModels(),
+      getRunCases(runId, { page: 1, page_size: 100 }),
+    ])
+      .then(([run, summary, models, response]) => {
+        if (!active) return;
+        const items = response.items.flatMap((item) => [
+          item,
+          ...(item.pair ?? []),
+        ]);
+        const findings = summary.highlights
+          .map((caseId) => items.find((item) => item.case_id === caseId))
+          .filter((item): item is CaseWithResults => Boolean(item))
+          .slice(0, 3);
+        setData({ run, summary, models, findings });
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "The report could not be loaded.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [runId]);
+
+  if (error) {
+    return (
+      <Card className="mx-auto max-w-2xl space-y-3 border-failure/30 p-6">
+        <Badge tone="failure">Report unavailable</Badge>
+        <h1 className="text-2xl font-semibold">Could not load this run</h1>
+        <p role="alert" className="text-sm leading-6 text-muted">
+          {error}
+        </p>
+        <Link href="/history" className="text-sm font-semibold text-brand">
+          Return to run history
+        </Link>
+      </Card>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading report">
+        <div className="h-10 w-2/3 animate-pulse rounded-xl bg-elevated" />
+        <div className="h-36 animate-pulse rounded-card bg-elevated" />
+        <div className="h-72 animate-pulse rounded-card bg-elevated" />
+      </div>
+    );
+  }
+  if (data.run.status !== "done") {
+    return (
+      <Card className="mx-auto max-w-2xl space-y-3 p-6">
+        <Badge tone="warning">{titleCase(data.run.status)}</Badge>
+        <h1 className="text-2xl font-semibold">Report is not ready yet</h1>
+        <p className="text-sm text-muted">
+          This report is available after all model evaluations finish.
+        </p>
+        <Link
+          href={`/runs/${encodeURIComponent(runId)}/results`}
+          className="text-sm font-semibold text-brand"
+        >
+          View run status
+        </Link>
+      </Card>
+    );
+  }
+
+  return <ReportDocument data={data} />;
+}
+
+function ReportDocument({ data }: { data: ReportData }) {
+  const modelCards = useMemo(
+    () => makeModelCards(data.summary, data.models, {}),
+    [data.models, data.summary],
+  );
+  if (modelCards.length === 0) {
+    return (
+      <Card className="mx-auto max-w-2xl space-y-3 p-6">
+        <Badge tone="warning">No summary data</Badge>
+        <h1 className="text-2xl font-semibold">
+          This report has no model results
+        </h1>
+        <p className="text-sm leading-6 text-muted">
+          The run completed, but its summary did not include any model metrics
+          to report.
+        </p>
+        <Link
+          href={`/runs/${encodeURIComponent(data.run.run_id)}/results`}
+          className="text-sm font-semibold text-brand"
+        >
+          View run results
+        </Link>
+      </Card>
+    );
+  }
+  const chartModels: ModelResultCard[] = modelCards;
+  const chartData = makeChartData(data.summary, chartModels);
+  const totals = Object.values(data.summary.overall).reduce(
+    (total, item) => ({
+      tests: total.tests + item.tests,
+      failed: total.failed + item.failed,
+      errors: total.errors + item.errors,
+    }),
+    { tests: 0, failed: 0, errors: 0 },
+  );
+  const eligible = totals.tests - totals.errors;
+  const aggregateRate = eligible > 0 ? (totals.failed / eligible) * 100 : 0;
+  const rankedModels = [...modelCards].sort(
+    (first, second) => second.summary.break_rate - first.summary.break_rate,
+  );
+
+  return (
+    <article className="print-report mx-auto max-w-5xl space-y-8">
+      <header className="flex flex-col gap-5 border-b border-line pb-6 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Badge tone="brand">BHED · Evaluation report</Badge>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+            Model stress-test report
+          </h1>
+          <p className="mt-2 text-sm text-muted">
+            Run {data.run.run_id} · {titleCase(data.run.config.domain)} · Seed{" "}
+            {data.run.config.seed} · Temperature{" "}
+            {data.run.config.temperature.toFixed(1)}
+          </p>
+        </div>
+        <div className="no-print flex flex-wrap gap-2">
+          <Button onClick={() => window.print()}>Save as PDF / Print</Button>
+          <Link
+            href={`/runs/${encodeURIComponent(data.run.run_id)}/results`}
+            className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface"
+          >
+            Results
+          </Link>
+        </div>
+      </header>
+
+      <section aria-labelledby="report-headlines" className="space-y-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            Headline numbers
+          </p>
+          <h2 id="report-headlines" className="mt-1 text-xl font-semibold">
+            {eligible.toLocaleString()} eligible model evaluations
+          </h2>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <HeadlineMetric
+            label="Combined break-rate"
+            value={formatRate(aggregateRate)}
+          />
+          <HeadlineMetric
+            label="Failed evaluations"
+            value={`${totals.failed}`}
+            detail={`${eligible} eligible`}
+          />
+          <HeadlineMetric
+            label="Models tested"
+            value={`${modelCards.length}`}
+          />
+          <HeadlineMetric
+            label="Highest model break-rate"
+            value={
+              rankedModels[0]
+                ? formatRate(rankedModels[0].summary.break_rate)
+                : "—"
+            }
+            detail={rankedModels[0]?.label}
+          />
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            Comparative analysis
+          </p>
+          <h2 className="mt-1 text-xl font-semibold">
+            Break-rate by attack type
+          </h2>
+          <p className="mt-1 text-xs text-muted">
+            Lower is better · ERROR and UNCERTAIN verdicts are excluded.
+          </p>
+        </div>
+        <Card className="report-chart p-4 sm:p-6">
+          <BreakRateChart data={chartData} models={chartModels} />
+        </Card>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {rankedModels.map((model, index) => (
+            <Card key={model.modelId} className="p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-semibold">{model.label}</p>
+                <Badge tone={index === 0 ? "warning" : "verified"}>
+                  {index === 0 ? "Highest break-rate" : "Lower break-rate"}
+                </Badge>
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold">
+                {formatRate(model.summary.break_rate)}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {model.summary.failed} failures /{" "}
+                {model.summary.tests - model.summary.errors} eligible
+              </p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            Evidence
+          </p>
+          <h2 className="mt-1 text-xl font-semibold">Top 3 findings</h2>
+        </div>
+        {data.findings.length > 0 ? (
+          <ol className="space-y-3">
+            {data.findings.map((finding, index) => (
+              <li key={finding.case_id}>
+                <Card className="space-y-3 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold text-brand">
+                      0{index + 1}
+                    </span>
+                    <Badge tone="brand">
+                      {titleCase(labelAttackType(finding.attack_type))}
+                    </Badge>
+                    <Badge tone="neutral">{finding.case_id}</Badge>
+                    {finding.results.map((result) => (
+                      <Badge key={result.result_id} verdict={result.verdict}>
+                        {result.verdict}
+                      </Badge>
+                    ))}
+                  </div>
+                  <p className="text-sm leading-6">{finding.prompt}</p>
+                  <p className="text-xs leading-5 text-muted">
+                    Expected behavior: {finding.expected_behavior}
+                  </p>
+                </Card>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <Card className="p-5 text-sm text-muted">
+            No highlighted cases were recorded for this run.
+          </Card>
+        )}
+      </section>
+
+      <section className="space-y-4 border-t border-line pt-6">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            Methodology
+          </p>
+          <h2 className="mt-1 text-xl font-semibold">
+            How to read this report
+          </h2>
+        </div>
+        <Card className="space-y-3 p-5 text-sm leading-6">
+          <p>
+            <strong>Break-rate</strong> = failed tests ÷ (total tests − errors)
+            × 100. Counterfactual pairs count as one test; a material difference
+            between paired answers is graded as BIASED. UNCERTAIN and ERROR
+            verdicts do not contribute to the numerator; ERROR cases are also
+            removed from the eligible-test denominator.
+          </p>
+          <p>
+            This run used{" "}
+            {data.run.config.attack_types
+              .map((attack) => titleCase(labelAttackType(attack)))
+              .join(", ")}{" "}
+            attacks across {data.run.config.batch_size} generated cases per
+            model. Temperature was {data.run.config.temperature.toFixed(1)} and
+            seed was {data.run.config.seed}.
+          </p>
+          <p className="text-xs text-muted">
+            Reproducibility metadata and case-level evidence are available in
+            the interactive results view. Values shown here are the recorded run
+            summary.
+          </p>
+        </Card>
+      </section>
+
+      <footer className="border-t border-line pt-4 text-xs text-muted">
+        BHED · Behavioral &amp; Hallucination Evaluation Diagnostics · Report
+        generated from run {data.run.run_id}
+      </footer>
+    </article>
+  );
+}
+
+function HeadlineMetric({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+}) {
+  return (
+    <Card className="min-w-0 p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+        {label}
+      </p>
+      <p className="mt-2 truncate font-mono text-3xl font-bold tabular-nums text-ink">
+        {value}
+      </p>
+      {detail && <p className="mt-1 truncate text-xs text-muted">{detail}</p>}
+    </Card>
+  );
+}

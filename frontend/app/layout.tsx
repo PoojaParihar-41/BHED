@@ -17,6 +17,7 @@ export const metadata: Metadata = {
 
 const navigation = [
   { label: "Run Lab", href: "/run-lab" },
+  { label: "Guided Demo", href: "/guided-demo" },
   { label: "History", href: "/history" },
   { label: "Settings", href: "/settings" },
 ];
@@ -29,7 +30,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={inter.variable}>
       <body className="flex min-h-screen flex-col">
-        <header className="border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
+        <header className="site-chrome border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
           <div className="page-shell flex h-[72px] items-center justify-between gap-8">
             <Link
               href="/"
@@ -64,7 +65,7 @@ export default function RootLayout({
           </div>
         </header>
         <main className="page-shell flex-1 py-10 sm:py-14">{children}</main>
-        <footer className="border-t border-line/70">
+        <footer className="site-chrome border-t border-line/70">
           <div className="page-shell flex min-h-16 flex-col justify-center gap-1 py-4 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
             <span>
               BHED · Behavioral &amp; Hallucination Evaluation Diagnostics

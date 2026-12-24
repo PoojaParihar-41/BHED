@@ -116,3 +116,89 @@ select {
     animation: none;
   }
 }
+
+@page {
+  size: A4;
+  margin: 16mm;
+}
+
+@media print {
+  :root {
+    color-scheme: light;
+    --color-canvas-rgb: 255 255 255;
+    --color-surface-rgb: 255 255 255;
+    --color-elevated-rgb: 245 247 250;
+    --color-line-rgb: 203 213 225;
+    --color-ink-rgb: 15 23 42;
+    --color-muted-rgb: 71 85 105;
+    --color-brand-rgb: 0 114 178;
+    --color-brand-soft-rgb: 230 244 250;
+    --color-verified-rgb: 0 125 85;
+    --color-failure-rgb: 181 45 45;
+    --color-warning-rgb: 166 93 0;
+  }
+
+  html,
+  body {
+    min-height: auto;
+    background: #fff !important;
+    color: #0f172a !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body {
+    display: block !important;
+    font-size: 10pt;
+  }
+
+  main.page-shell {
+    width: 100%;
+    max-width: none;
+    padding: 0;
+  }
+
+  .site-chrome,
+  .no-print {
+    display: none !important;
+  }
+
+  .print-report {
+    max-width: none;
+    color: #0f172a;
+  }
+
+  .print-report [class*="bg-surface"],
+  .print-report [class*="bg-canvas"],
+  .print-report [class*="bg-elevated"] {
+    background: #fff !important;
+  }
+
+  .print-report [class*="text-ink"] {
+    color: #0f172a !important;
+  }
+
+  .print-report [class*="text-muted"] {
+    color: #475569 !important;
+  }
+
+  .print-report .shadow-glow {
+    box-shadow: none !important;
+  }
+
+  .print-report section,
+  .print-report li,
+  .print-report .report-chart {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-report .report-chart {
+    min-height: 240px;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
