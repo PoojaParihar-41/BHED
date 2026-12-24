@@ -2,6 +2,7 @@ export type Language = "en" | "hi";
 
 const en = {
   navRunLab: "Run Lab",
+  navGuidedDemo: "Guided Demo",
   navHistory: "History",
   navSettings: "Settings",
   navAbout: "Methodology",
@@ -248,6 +249,7 @@ export type TranslationKey = keyof typeof en;
 
 const hi: Record<TranslationKey, string> = {
   navRunLab: "रन लैब",
+  navGuidedDemo: "निर्देशित डेमो",
   navHistory: "इतिहास",
   navSettings: "सेटिंग्स",
   navAbout: "कार्यप्रणाली",

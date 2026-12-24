@@ -56,6 +56,11 @@ describe("results view model", () => {
     ]);
   });
 
+  it("uses a distinguishable, color-vision-safe chart palette", () => {
+    const cards = makeModelCards(summary, models, {});
+    expect(cards.map(({ color }) => color)).toEqual(["#56B4E9", "#E69F00"]);
+  });
+
   it("creates grouped attack-rate data for each model", () => {
     const cards = makeModelCards(summary, models, {});
     const chartModels = cards.map(({ modelId, label, color }) => ({

@@ -12,12 +12,20 @@ export default function NotFoundPage() {
         <p className="text-sm leading-6 text-muted">
           The page may have moved, or this run link may be incomplete.
         </p>
-        <Link
-          href="/"
-          className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-slate-950 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-        >
-          Return to BHED
-        </Link>
+        <div className="flex flex-wrap justify-center gap-3">
+          <Link
+            href="/guided-demo"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            Play offline demo
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line px-4 text-sm font-semibold text-ink transition hover:bg-elevated"
+          >
+            Return to BHED
+          </Link>
+        </div>
       </Card>
     </div>
   );

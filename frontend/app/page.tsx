@@ -65,6 +65,13 @@ export default function HomePage() {
                 →
               </span>
             </Link>
+            <Link
+              href="/guided-demo"
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line bg-canvas/70 px-5 text-sm font-semibold text-ink transition hover:border-brand/50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              Play Guided Demo
+              <span aria-hidden="true">▶</span>
+            </Link>
             <span className="text-xs text-muted">{t("homeSubline")}</span>
           </div>
         </div>
@@ -140,6 +147,12 @@ export default function HomePage() {
           className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-brand/40 px-4 text-sm font-semibold text-brand transition hover:bg-brand-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >
           {t("homeOpenLab")} <span aria-hidden="true">→</span>
+        </Link>
+        <Link
+          href="/guided-demo"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-line px-4 text-sm font-semibold text-ink transition hover:bg-surface"
+        >
+          Offline demo <span aria-hidden="true">→</span>
         </Link>
       </section>
     </div>
