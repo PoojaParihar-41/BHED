@@ -21,6 +21,7 @@ import type {
   RunRequest,
   RunSummary,
 } from "@/lib/types";
+import { getClientSettings } from "@/lib/client-settings";
 
 const typedModelsFixture = modelsFixture as Model[];
 const typedRunListFixture = runListFixture as RunListItem[];
@@ -31,10 +32,6 @@ const typedCaseDetailFixture = caseDetailFixture as CaseWithResults;
 const typedIntegrityFixture = integrityFixture as IntegrityResponse;
 const typedPatchFixture = patchFixture as Patch;
 
-const apiBaseUrl = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
-const mockEnabled = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
 const mockDelayMs = 250;
 const mockRuns = new Map<string, MockRun>();
 const mockPatches = new Map<string, Patch>();
@@ -51,8 +48,12 @@ async function delayMock(): Promise<void> {
   await new Promise((resolve) => window.setTimeout(resolve, mockDelayMs));
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  baseUrl = getClientSettings().apiBaseUrl,
+): Promise<T> {
+  const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -119,17 +120,19 @@ function mockRunDetail(runId: string): RunDetail {
 }
 
 /** GET /api/health */
-export async function getHealth(): Promise<{ status: string }> {
-  if (mockEnabled) {
+export async function getHealth(
+  options: { forceNetwork?: boolean; baseUrl?: string } = {},
+): Promise<{ status: string }> {
+  if (getClientSettings().useMock && !options.forceNetwork) {
     await delayMock();
     return { status: "ok" };
   }
-  return request("/api/health");
+  return request("/api/health", undefined, options.baseUrl);
 }
 
 /** GET /api/models */
 export async function listModels(): Promise<Model[]> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     return clone(typedModelsFixture);
   }
@@ -138,7 +141,7 @@ export async function listModels(): Promise<Model[]> {
 
 /** POST /api/runs */
 export async function createRun(config: RunRequest): Promise<RunCreated> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     return makeMockRun(config);
   }
@@ -150,7 +153,7 @@ export async function createRun(config: RunRequest): Promise<RunCreated> {
 
 /** GET /api/runs */
 export async function listRuns(): Promise<RunListItem[]> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const created = [...mockRuns.values()].map((run) => ({
       id: run.runId,
@@ -167,7 +170,7 @@ export async function listRuns(): Promise<RunListItem[]> {
 
 /** GET /api/runs/{id} */
 export async function getRun(runId: string): Promise<RunDetail> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     return mockRunDetail(runId);
   }
@@ -176,9 +179,44 @@ export async function getRun(runId: string): Promise<RunDetail> {
 
 /** GET /api/runs/{id}/summary */
 export async function getRunSummary(runId: string): Promise<RunSummary> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
-    return { ...clone(typedSummaryFixture), run_id: runId };
+    const summary = { ...clone(typedSummaryFixture), run_id: runId };
+    const mockRun = mockRuns.get(runId);
+
+    if (!mockRun) return summary;
+
+    const progress = mockRunDetail(runId).progress;
+    for (const modelId of mockRun.config.models) {
+      const baseline = summary.overall[modelId];
+      if (!baseline) continue;
+
+      const tests = Math.min(
+        mockRun.config.batch_size,
+        progress.per_model[modelId] ?? 0,
+      );
+      const failed =
+        baseline.tests === 0
+          ? 0
+          : Math.round((baseline.failed / baseline.tests) * tests);
+      const errors =
+        baseline.tests === 0
+          ? 0
+          : Math.round((baseline.errors / baseline.tests) * tests);
+      const eligibleTests = Math.max(0, tests - errors);
+
+      summary.overall[modelId] = {
+        tests,
+        failed,
+        errors,
+        break_rate:
+          eligibleTests === 0
+            ? 0
+            : Math.round((failed / eligibleTests) * 10000) / 100,
+      };
+    }
+
+    return summary;
   }
   return request(`/api/runs/${encodeURIComponent(runId)}/summary`);
 }
@@ -194,7 +232,7 @@ export async function getRunCases(
     page_size?: number;
   } = {},
 ): Promise<CasesResponse> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const cases = clone(typedCasesFixture)
       .items.map((item) => ({
@@ -231,7 +269,7 @@ export async function getRunCase(
   runId: string,
   caseId: string,
 ): Promise<CaseWithResults> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const found = clone(typedCasesFixture).items.find(
       (item) => item.case_id === caseId,
@@ -249,7 +287,7 @@ export async function exportRun(
   runId: string,
   format: "json" | "csv",
 ): Promise<Blob> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     if (format === "json") {
       return new Blob([JSON.stringify(clone(typedCasesFixture), null, 2)], {
@@ -268,7 +306,7 @@ export async function exportRun(
     return new Blob([csv], { type: "text/csv" });
   }
   const response = await fetch(
-    `${apiBaseUrl}/api/runs/${encodeURIComponent(runId)}/export?format=${format}`,
+    `${getClientSettings().apiBaseUrl}/api/runs/${encodeURIComponent(runId)}/export?format=${format}`,
   );
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as ApiError | null;
@@ -281,7 +319,7 @@ export async function exportRun(
 export async function getRunIntegrity(
   runId: string,
 ): Promise<IntegrityResponse> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     return clone(typedIntegrityFixture);
   }
@@ -290,7 +328,7 @@ export async function getRunIntegrity(
 
 /** POST /api/runs/{id}/replay */
 export async function replayRun(runId: string): Promise<RunCreated> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const source = mockRuns.get(runId);
     const config = source?.config ?? {
@@ -318,7 +356,7 @@ export async function createPatch(
   runId: string,
   modelId: string,
 ): Promise<PatchCreated> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const patch = clone(typedPatchFixture);
     const patchId = `patch_mock_${Date.now().toString(36)}`;
@@ -336,7 +374,7 @@ export async function createPatch(
 
 /** GET /api/patches/{patch_id} */
 export async function getPatch(patchId: string): Promise<Patch> {
-  if (mockEnabled) {
+  if (getClientSettings().useMock) {
     await delayMock();
     const patch = mockPatches.get(patchId);
     return clone(patch ?? typedPatchFixture);
