@@ -1,13 +1,22 @@
 """Smoke tests for the initial public FastAPI endpoints."""
 
+from collections.abc import Iterator
+
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
 
-client = TestClient(app)
+
+@pytest.fixture(scope="module")
+def client() -> Iterator[TestClient]:
+    """Start and stop the application lifespan around API smoke tests."""
+
+    with TestClient(app) as test_client:
+        yield test_client
 
 
-def test_health_endpoint() -> None:
+def test_health_endpoint(client: TestClient) -> None:
     """Health endpoint responds with an affirmative status."""
 
     response = client.get("/api/health")
@@ -15,7 +24,7 @@ def test_health_endpoint() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_models_endpoint_matches_contract() -> None:
+def test_models_endpoint_matches_contract(client: TestClient) -> None:
     """Models endpoint returns typed model records."""
 
     response = client.get("/api/models")
@@ -28,7 +37,7 @@ def test_models_endpoint_matches_contract() -> None:
     )
 
 
-def test_openapi_includes_domain_schemas() -> None:
+def test_openapi_includes_domain_schemas(client: TestClient) -> None:
     """Swagger's schema panel includes the full current object vocabulary."""
 
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
