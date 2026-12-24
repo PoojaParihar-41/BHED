@@ -19,12 +19,21 @@ const config: Config = {
           DEFAULT: "rgb(var(--color-brand-rgb) / <alpha-value>)",
           soft: "rgb(var(--color-brand-soft-rgb) / <alpha-value>)",
         },
+        "on-brand": "var(--color-on-brand)",
+        "on-failure": "var(--color-on-failure)",
         verified: "rgb(var(--color-verified-rgb) / <alpha-value>)",
         failure: "rgb(var(--color-failure-rgb) / <alpha-value>)",
         warning: "rgb(var(--color-warning-rgb) / <alpha-value>)",
       },
       fontFamily: {
-        sans: ["var(--font-inter)", "ui-sans-serif", "system-ui", "sans-serif"],
+        sans: [
+          "var(--font-inter)",
+          "Noto Sans Devanagari",
+          "Nirmala UI",
+          "ui-sans-serif",
+          "system-ui",
+          "sans-serif",
+        ],
       },
       borderRadius: {
         card: "1rem",

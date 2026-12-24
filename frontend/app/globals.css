@@ -19,6 +19,8 @@
   --color-muted-rgb: 146 161 186;
   --color-brand: #2dd4bf;
   --color-brand-rgb: 45 212 191;
+  --color-on-brand: #020617;
+  --color-on-failure: #111827;
   --color-brand-soft: #123b42;
   --color-brand-soft-rgb: 18 59 66;
   --color-verified: #4ade80;
@@ -43,14 +45,16 @@
   --color-ink-rgb: 23 32 51;
   --color-muted: #617089;
   --color-muted-rgb: 97 112 137;
-  --color-brand: #0f9488;
-  --color-brand-rgb: 15 148 136;
+  --color-brand: #08796f;
+  --color-brand-rgb: 8 121 111;
+  --color-on-brand: #ffffff;
+  --color-on-failure: #ffffff;
   --color-brand-soft: #d8f3ef;
   --color-brand-soft-rgb: 216 243 239;
   --color-verified: #15803d;
   --color-verified-rgb: 21 128 61;
-  --color-failure: #e11d48;
-  --color-failure-rgb: 225 29 72;
+  --color-failure: #be123c;
+  --color-failure-rgb: 190 18 60;
   --color-warning: #b45309;
   --color-warning-rgb: 180 83 9;
 }
@@ -71,7 +75,9 @@ body {
     radial-gradient(ellipse at 12% 0%, rgb(45 212 191 / 8%), transparent 35rem),
     var(--color-canvas);
   color: var(--color-ink);
-  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  font-family:
+    var(--font-inter), "Noto Sans Devanagari", "Nirmala UI", ui-sans-serif,
+    system-ui, sans-serif;
   font-feature-settings: "ss01" on;
 }
 
@@ -90,8 +96,56 @@ select {
   margin-inline: auto;
 }
 
+.page-transition {
+  animation: page-enter 220ms ease-out both;
+}
+
+.feed-enter {
+  animation: feed-enter 300ms ease-out both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes feed-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (max-width: 640px) {
   .page-shell {
     width: min(100% - 32px, 1184px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .page-transition,
+  .feed-enter {
+    animation: none;
   }
 }
