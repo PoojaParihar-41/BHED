@@ -589,8 +589,8 @@ export function ReproducibilityPanel({
         </pre>
         <p className="text-xs leading-5 text-muted">
           Start the backend and frontend command blocks in separate terminals
-          from the repository root. The backend verifier script is not present
-          in this checkout yet; see the handoff request for B1.
+          from the repository root. Download this run’s JSON export, then pass
+          its local path to the offline verifier command.
         </p>
       </Card>
 
@@ -649,7 +649,7 @@ function makeReproductionCommands(runId: string): string {
     '$env:NEXT_PUBLIC_USE_MOCK = "true"',
     "npm run dev",
     "",
-    "# Verify this run's hash chain — from the repository root",
-    `python backend/scripts/verify_log.py --run-id ${runId}`,
+    "# Verify the downloaded JSON export — from the repository root",
+    `python backend/scripts/verify_log.py "<path-to-bhed-${safeFileName(runId)}.json>"`,
   ].join("\n");
 }
