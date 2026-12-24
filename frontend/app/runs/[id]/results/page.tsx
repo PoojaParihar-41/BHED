@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { CasesTab, CasesTabFallback } from "@/components/results/cases-tab";
 import { ResultsOverview } from "@/components/results/overview";
+import { ReproducibilityPanel } from "@/components/results/reproducibility-panel";
 import {
   NotFinishedState,
   ResultsErrorState,
@@ -183,11 +184,18 @@ function RunResultsContent({ id }: { id: string }) {
             run={data.run}
             summary={data.summary}
             modelCards={modelCards}
+            models={data.models}
           />
         ) : activeTab === "cases" ? (
           <Suspense fallback={<CasesTabFallback />}>
             <CasesTab runId={id} models={data.models} />
           </Suspense>
+        ) : activeTab === "reproducibility" ? (
+          <ReproducibilityPanel
+            run={data.run}
+            models={data.models}
+            modelVersions={data.modelVersions}
+          />
         ) : (
           <TabScaffold
             label={selectedTab.label}

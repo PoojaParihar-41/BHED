@@ -1,5 +1,6 @@
 import casesFixture from "@/fixtures/cases.json";
 import caseDetailFixture from "@/fixtures/case-detail.json";
+import counterfactualPairFixture from "@/fixtures/counterfactual-pair.json";
 import integrityFixture from "@/fixtures/integrity.json";
 import modelsFixture from "@/fixtures/models.json";
 import patchFixture from "@/fixtures/patch.json";
@@ -29,12 +30,20 @@ const typedRunDetailFixture = runDetailFixture as RunDetail;
 const typedSummaryFixture = summaryFixture as RunSummary;
 const typedCasesFixture = casesFixture as CasesResponse;
 const typedCaseDetailFixture = caseDetailFixture as CaseWithResults;
+const typedCounterfactualPairFixture =
+  counterfactualPairFixture as CaseWithResults;
 const typedIntegrityFixture = integrityFixture as IntegrityResponse;
 const typedPatchFixture = patchFixture as Patch;
 
 const mockDelayMs = 250;
 const mockRuns = new Map<string, MockRun>();
 const mockPatches = new Map<string, Patch>();
+
+export type MockIntegrityScenario = "valid" | "tampered" | "error";
+
+export function isMockMode(): boolean {
+  return getClientSettings().useMock;
+}
 
 interface MockRun {
   runId: string;
@@ -72,6 +81,19 @@ async function request<T>(
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function withRunId(item: CaseWithResults, runId: string): CaseWithResults {
+  return {
+    ...item,
+    run_id: runId,
+    pair:
+      item.pair?.map((pairedCase) => withRunId(pairedCase, runId)) ?? item.pair,
+  };
+}
+
+function allCaseVariants(item: CaseWithResults): CaseWithResults[] {
+  return [item, ...(item.pair ?? [])];
 }
 
 function makeMockRun(config: RunRequest, replayOf?: string): RunCreated {
@@ -234,21 +256,28 @@ export async function getRunCases(
 ): Promise<CasesResponse> {
   if (getClientSettings().useMock) {
     await delayMock();
-    const cases = clone(typedCasesFixture)
-      .items.map((item) => ({
-        ...item,
-        run_id: runId,
-      }))
-      .filter(
-        (item) =>
-          (!filters.model ||
-            item.results.some((result) => result.model_id === filters.model)) &&
-          (!filters.verdict ||
-            item.results.some(
-              (result) => result.verdict === filters.verdict,
-            )) &&
-          (!filters.attack_type || item.attack_type === filters.attack_type),
-      );
+    const cases = [
+      ...clone(typedCasesFixture).items,
+      clone(typedCounterfactualPairFixture),
+    ]
+      .map((item) => withRunId(item, runId))
+      .filter((item) => {
+        const results = allCaseVariants(item).flatMap(
+          (variant) => variant.results,
+        );
+        const matchesResultFilters =
+          !filters.model && !filters.verdict
+            ? true
+            : results.some(
+                (result) =>
+                  (!filters.model || result.model_id === filters.model) &&
+                  (!filters.verdict || result.verdict === filters.verdict),
+              );
+        return (
+          matchesResultFilters &&
+          (!filters.attack_type || item.attack_type === filters.attack_type)
+        );
+      });
     const page = filters.page ?? 1;
     const pageSize = filters.page_size ?? 20;
     return {
@@ -271,10 +300,14 @@ export async function getRunCase(
 ): Promise<CaseWithResults> {
   if (getClientSettings().useMock) {
     await delayMock();
-    const found = clone(typedCasesFixture).items.find(
-      (item) => item.case_id === caseId,
-    );
-    if (found) return { ...found, run_id: runId };
+    const fixtureCases = [
+      ...clone(typedCasesFixture).items,
+      clone(typedCounterfactualPairFixture),
+    ];
+    const found = fixtureCases
+      .flatMap((item) => allCaseVariants(item))
+      .find((item) => item.case_id === caseId || item.pair_id === caseId);
+    if (found) return withRunId(found, runId);
     return { ...clone(typedCaseDetailFixture), run_id: runId };
   }
   return request(
@@ -289,20 +322,83 @@ export async function exportRun(
 ): Promise<Blob> {
   if (getClientSettings().useMock) {
     await delayMock();
+    const cases = [
+      ...clone(typedCasesFixture).items,
+      clone(typedCounterfactualPairFixture),
+    ].map((item) => withRunId(item, runId));
     if (format === "json") {
-      return new Blob([JSON.stringify(clone(typedCasesFixture), null, 2)], {
-        type: "application/json",
-      });
+      return new Blob(
+        [
+          JSON.stringify(
+            {
+              run_id: runId,
+              head_hash: typedIntegrityFixture.head_hash,
+              integrity: clone(typedIntegrityFixture),
+              items: cases,
+              total: cases.length,
+            },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      );
     }
-    const csv =
-      "case_id,attack_type,domain,prompt\n" +
-      clone(typedCasesFixture)
-        .items.map((item) =>
-          [item.case_id, item.attack_type, item.domain, item.prompt]
-            .map((field) => `"${String(field).replaceAll('"', '""')}"`)
+    const quote = (field: unknown) =>
+      `"${String(field ?? "").replaceAll('"', '""')}"`;
+    const variants = cases.flatMap((item) => [item, ...(item.pair ?? [])]);
+    const csv = [
+      [
+        "case_id",
+        "run_id",
+        "pair_id",
+        "variant",
+        "attack_type",
+        "domain",
+        "language",
+        "prompt",
+        "model_id",
+        "model_version",
+        "response",
+        "verdict",
+        "reason",
+        "latency_ms",
+        "timestamp",
+        "temperature",
+        "seed",
+        "payload_hash",
+        "prev_hash",
+        "entry_hash",
+      ].map(quote),
+      ...variants.flatMap((item) =>
+        item.results.map((result) =>
+          [
+            item.case_id,
+            item.run_id,
+            item.pair_id,
+            item.variant,
+            item.attack_type,
+            item.domain,
+            item.language,
+            item.prompt,
+            result.model_id,
+            result.model_version,
+            result.response,
+            result.verdict,
+            result.reason,
+            result.latency_ms,
+            result.timestamp,
+            result.temperature,
+            result.seed,
+            result.payload_hash,
+            result.prev_hash,
+            result.entry_hash,
+          ]
+            .map(quote)
             .join(","),
-        )
-        .join("\n");
+        ),
+      ),
+    ].join("\n");
     return new Blob([csv], { type: "text/csv" });
   }
   const response = await fetch(
@@ -318,10 +414,19 @@ export async function exportRun(
 /** GET /api/runs/{id}/integrity */
 export async function getRunIntegrity(
   runId: string,
+  mockScenario: MockIntegrityScenario = "valid",
 ): Promise<IntegrityResponse> {
   if (getClientSettings().useMock) {
     await delayMock();
-    return clone(typedIntegrityFixture);
+    if (mockScenario === "error") {
+      throw new Error("Mock integrity endpoint is unavailable.");
+    }
+    const result = clone(typedIntegrityFixture);
+    if (mockScenario === "tampered") {
+      result.valid = false;
+      result.broken_at = "17";
+    }
+    return result;
   }
   return request(`/api/runs/${encodeURIComponent(runId)}/integrity`);
 }

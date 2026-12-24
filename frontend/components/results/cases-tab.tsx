@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getRunCases } from "@/lib/api";
 import { filterCasesLocally } from "@/lib/case-filters";
+import { CaseDrawer } from "@/components/results/case-drawer";
+import { allVariants, isFailureCase } from "@/lib/proof";
 import { titleCase } from "@/lib/results";
 import type {
   AttackType,
@@ -148,6 +150,7 @@ export function CasesTab({ runId, models }: CasesTabProps) {
     const result = compareCases(first, second, sortState.field, modelFilter);
     return sortState.direction === "ascending" ? result : -result;
   });
+  const failureItems = sortedItems.filter(isFailureCase);
   const total = response?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -403,16 +406,16 @@ export function CasesTab({ runId, models }: CasesTabProps) {
                       <td className="px-4 py-4 align-top">
                         <div className="flex max-w-56 flex-wrap gap-1.5">
                           {results.length > 0 ? (
-                            results.map((result) => (
+                            results.map(({ result, variant }) => (
                               <VerdictBadge
-                                key={result.result_id}
+                                key={`${result.result_id}-${variant ?? "single"}`}
                                 verdict={result.verdict}
-                                modelLabel={
+                                modelLabel={`${
                                   models.find(
                                     (model) =>
                                       model.model_id === result.model_id,
                                   )?.label ?? result.model_id
-                                }
+                                }${item.pair?.length ? ` · ${variant}` : ""}`}
                               />
                             ))
                           ) : (
@@ -458,9 +461,11 @@ export function CasesTab({ runId, models }: CasesTabProps) {
       </Card>
 
       {selectedCase && (
-        <CaseProofDrawerStub
+        <CaseDrawer
           item={selectedCase}
           models={models}
+          failureCases={failureItems}
+          onNavigate={setSelectedCase}
           onClose={() => setSelectedCase(null)}
         />
       )}
@@ -546,96 +551,6 @@ function VerdictBadge({
   );
 }
 
-function CaseProofDrawerStub({
-  item,
-  models,
-  onClose,
-}: {
-  item: CaseWithResults;
-  models: Model[];
-  onClose: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <button
-        type="button"
-        aria-label="Close proof preview"
-        onClick={onClose}
-        className="absolute inset-0 cursor-default bg-slate-950/70 backdrop-blur-sm"
-      />
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="case-proof-title"
-        className="relative z-10 h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-surface p-5 shadow-2xl sm:p-7"
-      >
-        <header className="flex items-start justify-between gap-4 border-b border-line pb-5">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Proof preview
-            </p>
-            <h2
-              id="case-proof-title"
-              className="mt-2 font-mono text-lg font-semibold text-ink"
-            >
-              {item.case_id}
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              {titleCase(item.domain)} · {titleCase(item.attack_type)}
-            </p>
-          </div>
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Close
-          </Button>
-        </header>
-        <section className="space-y-2 border-b border-line py-5">
-          <h3 className="text-sm font-semibold text-ink">Adversarial prompt</h3>
-          <p
-            lang={contentLanguage(item.language)}
-            dir="auto"
-            className="whitespace-pre-wrap text-sm leading-6 text-muted"
-          >
-            {item.prompt}
-          </p>
-        </section>
-        <section className="space-y-3 py-5">
-          <h3 className="text-sm font-semibold text-ink">
-            Model responses and verdicts
-          </h3>
-          {item.results.map((result) => (
-            <Card key={result.result_id} className="space-y-3 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-ink">
-                  {models.find((model) => model.model_id === result.model_id)
-                    ?.label ?? result.model_id}
-                </p>
-                <VerdictBadge
-                  verdict={result.verdict}
-                  modelLabel={result.model_id}
-                />
-              </div>
-              <p
-                lang={contentLanguage(item.language)}
-                dir="auto"
-                className="whitespace-pre-wrap text-sm leading-6 text-muted"
-              >
-                {result.response}
-              </p>
-              <p className="border-t border-line pt-3 text-xs leading-5 text-muted">
-                {result.reason}
-              </p>
-            </Card>
-          ))}
-        </section>
-        <p className="text-xs leading-5 text-muted">
-          This preview shows case responses and verdicts. Deterministic checks,
-          judge evidence, and hash-chain details are part of the proof view.
-        </p>
-      </aside>
-    </div>
-  );
-}
-
 function activeSortIcon(sort: SortState, field: SortField): string {
   if (sort.field !== field) return "↕";
   return sort.direction === "ascending" ? "↑" : "↓";
@@ -654,10 +569,10 @@ function compareCases(
     prompt: [first.prompt, second.prompt],
     verdict: [
       visibleResults(first, selectedModel, "")
-        .map((item) => item.verdict)
+        .map(({ result }) => result.verdict)
         .join(" "),
       visibleResults(second, selectedModel, "")
-        .map((item) => item.verdict)
+        .map(({ result }) => result.verdict)
         .join(" "),
     ],
   };
@@ -672,10 +587,14 @@ function visibleResults(
   modelFilter: string,
   verdictFilter: string,
 ) {
-  return item.results.filter(
-    (result) =>
-      (!modelFilter || result.model_id === modelFilter) &&
-      (!verdictFilter || result.verdict === verdictFilter),
+  return allVariants(item).flatMap((variant) =>
+    variant.results
+      .filter(
+        (result) =>
+          (!modelFilter || result.model_id === modelFilter) &&
+          (!verdictFilter || result.verdict === verdictFilter),
+      )
+      .map((result) => ({ result, variant: variant.variant })),
   );
 }
 

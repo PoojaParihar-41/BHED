@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
 import { FailureBreakdown } from "@/components/results/failure-breakdown";
+import { TopFindings } from "@/components/results/top-findings";
 import {
   clamp,
   formatRate,
@@ -12,18 +13,20 @@ import {
   type BreakRateChartModel,
   type ModelResultCard,
 } from "@/lib/results";
-import type { RunDetail, RunSummary } from "@/lib/types";
+import type { Model, RunDetail, RunSummary } from "@/lib/types";
 
 interface ResultsOverviewProps {
   run: RunDetail;
   summary: RunSummary;
   modelCards: ModelResultCard[];
+  models: Model[];
 }
 
 export function ResultsOverview({
   run,
   summary,
   modelCards,
+  models,
 }: ResultsOverviewProps) {
   const mostRobust = [...modelCards].sort(
     (first, second) => first.summary.break_rate - second.summary.break_rate,
@@ -37,6 +40,12 @@ export function ResultsOverview({
 
   return (
     <div className="space-y-7">
+      <TopFindings
+        runId={run.run_id}
+        highlights={summary.highlights}
+        models={models}
+      />
+
       <section aria-labelledby="break-rate-heading" className="space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
