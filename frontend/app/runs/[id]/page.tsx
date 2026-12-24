@@ -1,37 +1,74 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { memo, useCallback, useMemo } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { useLanguage } from "@/components/i18n/language-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useLanguage } from "@/components/i18n/language-provider";
+import { useToast } from "@/components/ui/toast-provider";
 import { usePolling } from "@/hooks/use-polling";
-import { getRun, getRunCases } from "@/lib/api";
-import type { AttackType, RunDetail, RunStatus, Verdict } from "@/lib/types";
+import { getRun, getRunCases, getRunSummary, replayRun } from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
+import type {
+  AttackType,
+  OverallModelSummary,
+  Result,
+  RunDetail,
+  RunStatus,
+  Verdict,
+} from "@/lib/types";
 
-function isTerminalRun(run: RunDetail): boolean {
+const stageKeys: TranslationKey[] = [
+  "stageGenerating",
+  "stageRunning",
+  "stageGrading",
+  "stageDone",
+];
+
+const statusStage: Record<RunStatus, number> = {
+  queued: 0,
+  generating: 0,
+  running: 1,
+  grading: 2,
+  done: 3,
+  failed: 0,
+};
+
+function isFinalStatus(run: RunDetail): boolean {
   return run.status === "done" || run.status === "failed";
 }
 
+type LiveResult = {
+  result: Result;
+  prompt: string;
+  attackType: AttackType;
+};
+
 export default function RunStatusPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { t } = useLanguage();
+  const { notify } = useToast();
+  const [replaying, setReplaying] = useState(false);
+  const [replayError, setReplayError] = useState("");
+
   const readRun = useCallback(() => getRun(id), [id]);
   const runPoll = usePolling(readRun, {
     intervalMs: 1500,
-    stopWhen: isTerminalRun,
+    stopWhen: isFinalStatus,
   });
   const run = runPoll.data;
-  const auxiliaryPolling = Boolean(run && !isTerminalRun(run));
+  const auxiliaryPolling = Boolean(run && !isFinalStatus(run));
   const stopAuxiliaryPolling = useCallback(
     () => !auxiliaryPolling,
     [auxiliaryPolling],
   );
   const readCases = useCallback(
-    () => getRunCases(id, { page: 1, page_size: 12 }),
+    () => getRunCases(id, { page: 1, page_size: 20 }),
     [id],
   );
   const casesPoll = usePolling(readCases, {
@@ -39,186 +76,340 @@ export default function RunStatusPage() {
     enabled: Boolean(run),
     stopWhen: stopAuxiliaryPolling,
   });
-  const error = runPoll.error?.message ?? casesPoll.error?.message ?? "";
+  const readSummary = useCallback(() => getRunSummary(id), [id]);
+  const summaryPoll = usePolling(readSummary, {
+    intervalMs: 1500,
+    enabled: Boolean(run),
+    stopWhen: stopAuxiliaryPolling,
+  });
 
-  const progress =
+  useEffect(() => {
+    const pollingError = runPoll.error ?? casesPoll.error ?? summaryPoll.error;
+    if (pollingError) notify(pollingError.message, "failure");
+  }, [casesPoll.error, notify, runPoll.error, summaryPoll.error]);
+
+  const progressPercent =
     run && run.progress.total > 0
-      ? Math.round((run.progress.completed / run.progress.total) * 100)
+      ? Math.min(
+          100,
+          Math.round((run.progress.completed / run.progress.total) * 100),
+        )
       : 0;
-  const completedCaseCount =
+  const activeStage = run ? statusStage[run.status] : 0;
+  const finishedCaseCount =
     run && run.progress.total > 0 && casesPoll.data
       ? Math.ceil(
           (run.progress.completed / run.progress.total) *
             casesPoll.data.items.length,
         )
       : 0;
-  const liveResults = useMemo(() => {
+
+  const liveResults = useMemo<LiveResult[]>(() => {
     if (!casesPoll.data) return [];
     return casesPoll.data.items
-      .slice(0, completedCaseCount)
+      .slice(0, finishedCaseCount)
       .flatMap((caseItem) =>
         caseItem.results.map((result) => ({
-          resultId: result.result_id,
+          result,
           prompt: caseItem.prompt,
-          modelId: result.model_id,
           attackType: caseItem.attack_type,
-          verdict: result.verdict,
-          timestamp: result.timestamp,
         })),
       )
-      .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
-      .slice(0, 6);
-  }, [casesPoll.data, completedCaseCount]);
+      .sort((left, right) =>
+        right.result.timestamp.localeCompare(left.result.timestamp),
+      )
+      .slice(0, 8);
+  }, [casesPoll.data, finishedCaseCount]);
+
+  async function replayFailedRun() {
+    setReplaying(true);
+    setReplayError("");
+    try {
+      const replay = await replayRun(id);
+      router.push(`/runs/${encodeURIComponent(replay.run_id)}`);
+    } catch (cause) {
+      setReplayError(cause instanceof Error ? cause.message : t("replayError"));
+      setReplaying(false);
+    }
+  }
+
+  const runTitle =
+    run?.status === "done"
+      ? t("runComplete")
+      : run?.status === "failed"
+        ? t("runFailed")
+        : t("runInProgress");
 
   return (
-    <div className="mx-auto max-w-3xl space-y-7">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
-          {t("runSubmitted")}
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-          {run?.status === "done"
-            ? t("runComplete")
-            : run?.status === "failed"
-              ? t("runFailed")
-              : t("runInProgress")}
-        </h1>
-        <p className="mt-3 text-sm leading-6 text-muted">
-          {t("runStatusDescription")}
-        </p>
+    <div className="mx-auto max-w-5xl space-y-7">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
+            {t("runLive")}
+          </p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            {runTitle}
+          </h1>
+          <p className="mt-2 break-all font-mono text-xs text-muted">{id}</p>
+        </div>
+        <RunStatusBadge status={run?.status} loading={runPoll.isLoading} />
       </header>
 
-      <Card className="space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-xs text-muted">{t("runId")}</p>
-            {run ? (
-              <p className="mt-1 break-all font-mono text-sm text-ink">
-                {run.run_id}
-              </p>
-            ) : (
-              <Skeleton className="mt-2 h-5 w-56" />
-            )}
-          </div>
-          <RunStatusBadge status={run?.status} loading={!run} />
+      {(runPoll.error || casesPoll.error || summaryPoll.error) && (
+        <div
+          role="status"
+          className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning"
+        >
+          {runPoll.error?.message ??
+            casesPoll.error?.message ??
+            summaryPoll.error?.message}
+          <span className="ml-2 text-xs text-muted">
+            {t("temporaryPollingError")}
+          </span>
         </div>
+      )}
 
-        {error ? (
-          <div
-            role="alert"
-            className="rounded-xl border border-failure/30 bg-failure/10 p-4 text-sm text-failure"
-          >
-            {error}
-          </div>
-        ) : (
-          <>
-            <div className="space-y-3">
+      {run?.status === "failed" ? (
+        <FailedRunPanel
+          message={run.error ?? t("runErrorFallback")}
+          replayError={replayError}
+          replaying={replaying}
+          onReplay={() => void replayFailedRun()}
+        />
+      ) : (
+        <>
+          <Card className="space-y-7">
+            <section aria-label={t("runLive")}>
+              <div className="grid grid-cols-4">
+                {stageKeys.map((stageKey, index) => {
+                  const completed = Boolean(
+                    run && (run.status === "done" || index < activeStage),
+                  );
+                  const active = Boolean(
+                    run &&
+                    run.status !== "done" &&
+                    run.status !== "failed" &&
+                    index === activeStage,
+                  );
+                  return (
+                    <div
+                      key={stageKey}
+                      className="relative flex flex-col items-center gap-2 text-center"
+                      aria-current={active ? "step" : undefined}
+                    >
+                      {index > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute right-1/2 top-4 h-0.5 w-full ${
+                            completed ? "bg-brand" : "bg-line"
+                          }`}
+                        />
+                      )}
+                      <span
+                        className={`relative z-10 grid size-8 place-items-center rounded-full border text-xs font-bold ${
+                          completed
+                            ? "border-brand bg-brand text-on-brand"
+                            : active
+                              ? "animate-pulse border-brand bg-brand-soft text-brand"
+                              : "border-line bg-canvas text-muted"
+                        }`}
+                      >
+                        {completed ? "✓" : String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium sm:text-xs ${
+                          active || completed ? "text-ink" : "text-muted"
+                        }`}
+                      >
+                        {t(stageKey)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-3 border-t border-line pt-5">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted">{t("overallProgress")}</span>
-                <span className="font-mono font-semibold tabular-nums text-ink">
-                  {progress}%
-                </span>
+                <h2 className="font-semibold">{t("overallProgress")}</h2>
+                {run ? (
+                  <span className="font-mono tabular-nums text-brand">
+                    {run.progress.completed}/{run.progress.total} ·{" "}
+                    {progressPercent}%
+                  </span>
+                ) : (
+                  <Skeleton className="h-4 w-24" />
+                )}
               </div>
               <div
-                className="h-2 overflow-hidden rounded-full bg-elevated"
+                className="h-2.5 overflow-hidden rounded-full bg-elevated"
                 role="progressbar"
                 aria-label={t("runProgressAria")}
-                aria-valuenow={progress}
+                aria-valuenow={progressPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
                 <div
-                  className="h-full rounded-full bg-brand transition-all duration-500"
-                  style={{ width: `${progress}%` }}
+                  className="h-full rounded-full bg-brand transition-all duration-700"
+                  style={{ width: `${progressPercent}%` }}
                 />
               </div>
-              <p className="text-xs text-muted">
-                {run
-                  ? `${run.progress.completed}/${run.progress.total} ${t("testsComplete")}`
-                  : t("loadingRun")}
-              </p>
-            </div>
+              {!run && <Skeleton className="h-4 w-40" />}
+            </section>
 
-            {run && (
-              <div className="grid gap-3 border-t border-line pt-5 sm:grid-cols-3">
-                <Metric label={t("summaryDomain")} value={run.config.domain} />
-                <Metric
-                  label={t("summaryAttacks")}
-                  value={String(run.config.attack_types.length)}
-                />
-                <Metric
-                  label={t("models")}
-                  value={String(run.config.models.length)}
-                />
+            <section className="space-y-4 border-t border-line pt-5">
+              <div>
+                <h2 className="text-sm font-semibold">
+                  {t("perModelProgress")}
+                </h2>
+                <p className="mt-1 text-xs text-muted">
+                  {t("modelProgressDescription")}
+                </p>
+              </div>
+              {run ? (
+                <div className="space-y-4">
+                  {run.config.models.map((modelId) => (
+                    <ModelProgress
+                      key={modelId}
+                      modelId={modelId}
+                      completed={run.progress.per_model[modelId] ?? 0}
+                      total={run.progress.total}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              )}
+            </section>
+          </Card>
+
+          <section className="space-y-4">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+                  {t("liveMetrics")}
+                </p>
+                <div className="flex items-center">
+                  <h2 className="mt-1 text-lg font-semibold">
+                    {t("breakRateByModel")}
+                  </h2>
+                  <InfoTooltip
+                    label={t("breakRateByModel")}
+                    description={t("tooltipBreakRate")}
+                  />
+                </div>
+              </div>
+              <span className="flex items-center gap-2 text-xs text-muted">
+                <span className="size-2 animate-pulse rounded-full bg-verified" />
+                {t("updatingResults")}
+              </span>
+            </div>
+            {run ? (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {run.config.models.map((modelId) => (
+                  <BreakRateTile
+                    key={modelId}
+                    modelId={modelId}
+                    summary={summaryPoll.data?.overall[modelId]}
+                    loading={summaryPoll.isLoading}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <Skeleton className="h-28 w-full" />
+                <Skeleton className="h-28 w-full" />
               </div>
             )}
-          </>
-        )}
+          </section>
 
-        <div className="flex flex-wrap gap-3 border-t border-line pt-5">
-          <Link
-            href="/history"
-            className="inline-flex min-h-10 items-center rounded-lg border border-line px-4 text-sm font-medium text-ink transition hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-          >
-            {t("navHistory")}
-          </Link>
-          <Link
-            href="/run-lab"
-            className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm font-medium text-brand transition hover:bg-brand-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-          >
-            {t("startStressTest")}
-          </Link>
-        </div>
-      </Card>
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+                  {t("latestResults")}
+                </p>
+                <h2 className="mt-1 text-lg font-semibold">
+                  {t("liveCaseFeed")}
+                </h2>
+              </div>
+              <Badge tone="neutral">
+                {liveResults.length} {t("recent")}
+              </Badge>
+            </div>
+            {casesPoll.isLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+              </div>
+            ) : liveResults.length > 0 ? (
+              <ol
+                aria-live="polite"
+                className="divide-y divide-line"
+                aria-label={t("liveCaseFeed")}
+              >
+                {liveResults.map((item) => (
+                  <LiveResultRow
+                    key={item.result.result_id}
+                    resultId={item.result.result_id}
+                    prompt={item.prompt}
+                    modelId={item.result.model_id}
+                    attackType={item.attackType}
+                    verdict={item.result.verdict}
+                  />
+                ))}
+              </ol>
+            ) : (
+              <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center">
+                <p className="text-sm font-medium text-ink">
+                  {run?.status === "done"
+                    ? t("noResults")
+                    : t("waitingForCases")}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {t("resultDetailsHint")}
+                </p>
+              </div>
+            )}
+          </Card>
 
-      <Card className="space-y-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            {t("latestResults")}
-          </p>
-          <h2 className="mt-1 text-lg font-semibold">{t("liveCaseFeed")}</h2>
-        </div>
-        {casesPoll.isLoading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
-          </div>
-        ) : liveResults.length > 0 ? (
-          <ol
-            aria-live="polite"
-            aria-label={t("liveCaseFeed")}
-            className="divide-y divide-line"
-          >
-            {liveResults.map((item) => (
-              <LiveResultRow
-                key={item.resultId}
-                resultId={item.resultId}
-                prompt={item.prompt}
-                modelId={item.modelId}
-                attackType={item.attackType}
-                verdict={item.verdict}
-              />
-            ))}
-          </ol>
-        ) : (
-          <p className="rounded-xl border border-dashed border-line p-5 text-sm text-muted">
-            {t("waitingForCases")}
-          </p>
-        )}
-      </Card>
+          {run?.status === "done" && (
+            <Card className="flex flex-col items-start justify-between gap-4 border-verified/30 bg-verified/5 sm:flex-row sm:items-center">
+              <div>
+                <p className="font-semibold text-verified">
+                  {t("runCompleteLabel")}
+                </p>
+                <p className="mt-1 text-sm text-muted">{t("inspectResults")}</p>
+              </div>
+              <Link
+                href={`/runs/${encodeURIComponent(id)}/results`}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {t("viewResults")} <span aria-hidden="true">→</span>
+              </Link>
+            </Card>
+          )}
+        </>
+      )}
 
-      <div className="flex items-center gap-3 text-sm text-muted">
-        <span className="size-2 animate-pulse rounded-full bg-brand" />
-        {t("resultsIntegrity")}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => window.location.reload()}
-          className="ml-auto"
-        >
-          {t("refresh")}
-        </Button>
-      </div>
+      {run?.status === "failed" && run.progress.completed > 0 && (
+        <Card className="space-y-3">
+          <h2 className="text-sm font-semibold">
+            {t("progressBeforeFailure")}
+          </h2>
+          {run.config.models.map((modelId) => (
+            <ModelProgress
+              key={modelId}
+              modelId={modelId}
+              completed={run.progress.per_model[modelId] ?? 0}
+              total={run.progress.total}
+            />
+          ))}
+        </Card>
+      )}
     </div>
   );
 }
@@ -250,14 +441,87 @@ const LiveResultRow = memo(function LiveResultRow({
   );
 });
 
-function Metric({ label, value }: { label: string; value: string }) {
+function ModelProgress({
+  modelId,
+  completed,
+  total,
+}: {
+  modelId: string;
+  completed: number;
+  total: number;
+}) {
+  const percent =
+    total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+
   return (
-    <div className="rounded-xl bg-canvas/80 p-4">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 truncate text-sm font-semibold capitalize text-ink">
-        {value}
-      </p>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="truncate font-medium text-ink">{modelId}</span>
+        <span className="shrink-0 font-mono tabular-nums text-muted">
+          {completed}/{total}
+        </span>
+      </div>
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-elevated"
+        role="progressbar"
+        aria-label={`${modelId} progress`}
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div
+          className="h-full rounded-full bg-brand transition-all duration-500"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
     </div>
+  );
+}
+
+function BreakRateTile({
+  modelId,
+  summary,
+  loading,
+}: {
+  modelId: string;
+  summary?: OverallModelSummary;
+  loading: boolean;
+}) {
+  const { t } = useLanguage();
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <p className="truncate text-xs font-medium text-muted">{modelId}</p>
+        {summary ? (
+          <Badge tone={summary.break_rate > 0 ? "failure" : "verified"}>
+            {summary.break_rate.toFixed(1)}%
+          </Badge>
+        ) : (
+          <Skeleton className="h-5 w-14 rounded-full" />
+        )}
+      </div>
+      {summary ? (
+        <>
+          <p className="text-2xl font-semibold tabular-nums text-ink">
+            {summary.failed}
+            <span className="ml-1 text-sm font-normal text-muted">
+              {t("failedLabel")}
+            </span>
+          </p>
+          <p className="text-[11px] text-muted">
+            {summary.tests} {t("graded")} · {summary.errors}{" "}
+            {t("errorsExcluded")}
+          </p>
+        </>
+      ) : loading ? (
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-20" />
+          <Skeleton className="h-3 w-32" />
+        </div>
+      ) : (
+        <p className="text-xs text-muted">{t("waitingForSummary")}</p>
+      )}
+    </Card>
   );
 }
 
@@ -270,14 +534,55 @@ function RunStatusBadge({
 }) {
   const { t } = useLanguage();
   if (loading) return <Skeleton className="h-6 w-24 rounded-full" />;
-  if (status === "done") return <Badge tone="verified">{t("stageDone")}</Badge>;
   if (status === "failed")
     return <Badge tone="failure">{t("runFailed")}</Badge>;
+  if (status === "done") return <Badge tone="verified">{t("stageDone")}</Badge>;
   if (status === "grading")
     return <Badge tone="warning">{t("stageGrading")}</Badge>;
   if (status === "running")
     return <Badge tone="brand">{t("stageRunning")}</Badge>;
-  if (status === "queued")
-    return <Badge tone="neutral">{t("stageGenerating")}</Badge>;
   return <Badge tone="brand">{t("stageGenerating")}</Badge>;
+}
+
+function FailedRunPanel({
+  message,
+  replayError,
+  replaying,
+  onReplay,
+}: {
+  message: string;
+  replayError: string;
+  replaying: boolean;
+  onReplay: () => void;
+}) {
+  const { t } = useLanguage();
+  return (
+    <Card className="space-y-5 border-failure/30">
+      <div className="flex items-start gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-failure/10 text-lg text-failure">
+          !
+        </span>
+        <div>
+          <h2 className="font-semibold text-failure">{t("failedRunTitle")}</h2>
+          <p className="mt-1 text-sm leading-6 text-muted">{message}</p>
+        </div>
+      </div>
+      {replayError && (
+        <p role="alert" className="text-sm text-failure">
+          {replayError}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+        <Button onClick={onReplay} loading={replaying}>
+          {replaying ? t("startReplay") : t("retryReplay")}
+        </Button>
+        <Link
+          href="/run-lab"
+          className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm font-medium text-ink transition hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          {t("changeConfiguration")}
+        </Link>
+      </div>
+    </Card>
+  );
 }

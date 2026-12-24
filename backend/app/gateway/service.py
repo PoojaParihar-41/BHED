@@ -1,6 +1,7 @@
 """Provider registry dispatch, retries, fallbacks, and shared request controls."""
 
 import asyncio
+import logging
 from collections.abc import Mapping, Sequence
 
 from .errors import ProviderError
@@ -8,6 +9,8 @@ from .limits import ProviderControls
 from .mock import MockProvider
 from .provider import ChatMessage, ChatResponse, Provider
 from .registry import ModelDefinition, ModelRegistry
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderGateway:
@@ -54,15 +57,41 @@ class ProviderGateway:
             for message in messages
         ]
         model = self._resolve_model(model_id)
+        if not self.mock_llm and not self.registry.is_available(model_id):
+            reason = self.registry.availability_reason(model_id) or "provider unavailable"
+            raise ProviderError(
+                model.provider,
+                "missing_api_key",
+                f"Model {model_id} is unavailable: {reason}.",
+            )
         try:
             return await self._call_model(
                 model, normalized_messages, temperature, seed, max_tokens
             )
-        except ProviderError:
+        except ProviderError as exc:
             fallback_id = self.fallback_model_id
-            if not fallback_id or fallback_id == model_id:
+            if (
+                exc.code != "rate_limited"
+                or self.max_retries < 1
+                or not fallback_id
+                or fallback_id == model_id
+            ):
                 raise
             fallback_model = self._resolve_model(fallback_id)
+            if (
+                fallback_model.provider == model.provider
+                or not self.registry.is_available(fallback_id)
+            ):
+                raise
+            logger.warning(
+                "provider_rate_limit_fallback",
+                extra={
+                    "event": "provider_fallback",
+                    "provider": model.provider,
+                    "model_id": model.model_id,
+                    "fallback_model_id": fallback_model.model_id,
+                },
+            )
             return await self._call_model(
                 fallback_model, normalized_messages, temperature, seed, max_tokens
             )

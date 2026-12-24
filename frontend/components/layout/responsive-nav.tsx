@@ -17,7 +17,7 @@ export function ResponsiveNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { language, toggleLanguage, t } = useLanguage();
 
-  function getLinkClass(href: string): string {
+  function linkClass(href: string): string {
     const active =
       pathname === href ||
       (href === "/run-lab" &&
@@ -59,7 +59,7 @@ export function ResponsiveNav() {
               key={link.href}
               href={link.href}
               aria-current={pathname === link.href ? "page" : undefined}
-              className={getLinkClass(link.href)}
+              className={linkClass(link.href)}
             >
               {t(link.key)}
             </Link>
@@ -107,7 +107,7 @@ export function ResponsiveNav() {
               key={link.href}
               href={link.href}
               aria-current={pathname === link.href ? "page" : undefined}
-              className={getLinkClass(link.href)}
+              className={linkClass(link.href)}
               onClick={() => setMenuOpen(false)}
             >
               {t(link.key)}

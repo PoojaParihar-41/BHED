@@ -406,13 +406,19 @@ def test_http_provider_errors_retry_429_and_5xx(status_code: int) -> None:
 
 
 def test_provider_gateway_uses_configured_fallback() -> None:
-    """A terminal primary-provider error invokes the configured fallback model."""
+    """Repeated primary-provider 429s invoke a configured backup provider."""
 
     async def scenario() -> None:
         primary = FakeProvider(
             "groq",
             handler=lambda: (_ for _ in ()).throw(
-                ProviderError("groq", "request_rejected", "denied")
+                ProviderError(
+                    "groq",
+                    "rate_limited",
+                    "retry after",
+                    status_code=429,
+                    retryable=True,
+                )
             ),
         )
         fallback = FakeProvider("gemini")
@@ -440,7 +446,8 @@ def test_provider_gateway_uses_configured_fallback() -> None:
             registry,
             {"groq": primary, "gemini": fallback},
             mock_llm=False,
-            max_retries=0,
+            max_retries=1,
+            retry_backoff_seconds=0,
             fallback_model_id="gemini/fallback",
         )
         result = await gateway.chat(
@@ -450,7 +457,7 @@ def test_provider_gateway_uses_configured_fallback() -> None:
             4,
             20,
         )
-        assert primary.calls == 1
+        assert primary.calls == 2
         assert fallback.calls == 1
         assert result.text == "response from gemini"
 
@@ -507,3 +514,43 @@ def test_model_registry_can_be_overridden_by_json_setting() -> None:
     registry = ModelRegistry.from_settings(settings)
     assert registry.list_models()[0].model_id == "groq/custom"
     assert registry.provider_rpm_limit("groq") == 7
+
+
+def test_non_mock_registry_hides_and_flags_models_missing_provider_keys() -> None:
+    """Live mode leaves unavailable models in diagnostics but not the picker."""
+
+    settings = Settings(_env_file=None, mock_llm=False)
+    registry = ModelRegistry.from_settings(settings)
+    assert registry.list_models() == []
+    assert registry.unavailable_models["groq/llama-3.3-70b-versatile"] == (
+        "missing GROQ_API_KEY"
+    )
+    assert not registry.is_available("groq/llama-3.3-70b-versatile")
+
+
+def test_unavailable_models_never_use_mock_or_fallback_after_missing_key() -> None:
+    """Live mode surfaces missing credentials rather than silently falling back."""
+
+    async def scenario() -> None:
+        settings = Settings(_env_file=None, mock_llm=False)
+        registry = ModelRegistry.from_settings(settings)
+        backup = FakeProvider("gemini")
+        gateway = ProviderGateway(
+            registry,
+            {"gemini": backup},
+            mock_llm=False,
+            fallback_model_id="gemini-2.0-flash",
+            max_retries=3,
+        )
+        with pytest.raises(ProviderError) as error:
+            await gateway.chat(
+                "groq/llama-3.3-70b-versatile",
+                [{"role": "user", "content": "hello"}],
+                0.2,
+                1,
+                50,
+            )
+        assert error.value.code == "missing_api_key"
+        assert backup.calls == 0
+
+    asyncio.run(scenario())

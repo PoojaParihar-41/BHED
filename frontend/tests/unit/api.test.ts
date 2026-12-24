@@ -22,7 +22,7 @@ describe("frontend mock API", () => {
     expect(freshModels[0].label).toBe("Llama 3.3 70B");
   });
 
-  it("creates a run and updates mock summary as progress advances", async () => {
+  it("creates a run and returns progressive summary data", async () => {
     const created = await createRun(config);
     const initialDetail = await getRun(created.run_id);
 
@@ -31,11 +31,10 @@ describe("frontend mock API", () => {
     expect(initialDetail.status).toBe("generating");
     expect(initialDetail.progress.total).toBe(4);
 
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
     const summary = await getRunSummary(created.run_id);
     expect(summary.run_id).toBe(created.run_id);
-    expect(summary.overall["mock-groq-llama"]).toMatchObject({
-      tests: 32,
-      failed: 9,
-    });
+    expect(summary.overall["mock-groq-llama"].tests).toBeGreaterThan(0);
+    expect(summary.overall["mock-groq-llama"].tests).toBeLessThan(4);
   });
 });

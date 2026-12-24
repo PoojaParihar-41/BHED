@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: bhed-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: MOCK_LLM
+        value: "true"
+      - key: DB_PATH
+        value: /tmp/bhed.db

@@ -1,0 +1,6 @@
+{
+  "attacker_model_id": "gemini-2.0-flash",
+  "max_tokens": 768,
+  "regression_sample_size": 10,
+  "max_cluster_examples": 4
+}

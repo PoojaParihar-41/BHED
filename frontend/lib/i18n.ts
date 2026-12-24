@@ -238,6 +238,9 @@ const en = {
   globalErrorEyebrow: "BHED · Application error",
   globalErrorTitle: "The diagnostic lab encountered an error.",
   runErrorFallback: "An unexpected error occurred.",
+  progressBeforeFailure: "Progress before failure",
+  failedLabel: "failed",
+  waitingForSummary: "Waiting for summary data…",
   navHomeLabel: "B BHED home",
 } as const;
 
@@ -462,6 +465,9 @@ const hi: Record<TranslationKey, string> = {
   globalErrorEyebrow: "BHED · ऐप त्रुटि",
   globalErrorTitle: "डायग्नोस्टिक लैब में त्रुटि आई।",
   runErrorFallback: "अनपेक्षित त्रुटि हुई।",
+  progressBeforeFailure: "विफलता से पहले की प्रगति",
+  failedLabel: "विफल",
+  waitingForSummary: "सारांश की प्रतीक्षा हो रही है…",
   navHomeLabel: "B BHED होम",
 };
 

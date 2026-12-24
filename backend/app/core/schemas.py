@@ -2,7 +2,14 @@
 
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    field_validator,
+)
 
 
 class Domain(str, Enum):
@@ -83,9 +90,21 @@ class RunConfig(ApiModel):
     temperature: float = Field(ge=0.0, le=2.0)
     seed: int
 
+    @field_validator("models")
+    @classmethod
+    def model_ids_must_be_unique(cls, model_ids: list[str]) -> list[str]:
+        """Reject duplicate model selections before they reach SQLite."""
+
+        if len(model_ids) != len(set(model_ids)):
+            raise ValueError("models must not contain duplicate model IDs")
+        return model_ids
+
 
 class CreateRunRequest(RunConfig):
     """Request body for creating a run."""
+
+    batch_size: int = Field(ge=4, le=150)
+    models: list[str] = Field(min_length=2)
 
 
 class CreateRunResponse(ApiModel):
@@ -207,11 +226,19 @@ class Metric(ApiModel):
     errors: NonNegativeInt | None = None
 
 
+class OverallMetric(Metric):
+    """Overall break-rate with its two-sided 95% Wilson interval."""
+
+    errors: NonNegativeInt
+    ci_low: float = Field(default=0.0, ge=0.0, le=100.0)
+    ci_high: float = Field(default=0.0, ge=0.0, le=100.0)
+
+
 class RunSummary(ApiModel):
     """Aggregate results grouped by model, attack type, and verdict."""
 
     run_id: str
-    overall: dict[str, Metric]
+    overall: dict[str, OverallMetric]
     by_attack_type: dict[str, dict[AttackType, Metric]]
     by_verdict: dict[str, dict[Verdict, NonNegativeInt]]
     highlights: list[str]
@@ -237,6 +264,14 @@ class ReplayResponse(ApiModel):
     """New run identifier returned by deterministic replay."""
 
     run_id: str
+
+
+class RunCancellationResponse(ApiModel):
+    """Result of requesting cancellation for an active run."""
+
+    run_id: str
+    status: RunStatus
+    cancelled: bool
 
 
 class PatchRequest(ApiModel):

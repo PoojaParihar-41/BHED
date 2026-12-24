@@ -4,6 +4,8 @@ import "./globals.css";
 import { LanguageProvider } from "@/components/i18n/language-provider";
 import { ResponsiveNav } from "@/components/layout/responsive-nav";
 import { SiteFooter } from "@/components/layout/site-footer";
+import { ThemeSync } from "@/components/layout/theme-sync";
+import { ToastProvider } from "@/components/ui/toast-provider";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -26,11 +28,14 @@ export default function RootLayout({
     <html lang="en" className={inter.variable}>
       <body className="flex min-h-screen flex-col">
         <LanguageProvider>
-          <header className="border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
-            <ResponsiveNav />
-          </header>
-          <main className="page-shell flex-1 py-8 sm:py-14">{children}</main>
-          <SiteFooter />
+          <ToastProvider>
+            <ThemeSync />
+            <header className="relative z-20 border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
+              <ResponsiveNav />
+            </header>
+            <main className="page-shell flex-1 py-8 sm:py-14">{children}</main>
+            <SiteFooter />
+          </ToastProvider>
         </LanguageProvider>
       </body>
     </html>
