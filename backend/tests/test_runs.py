@@ -1,0 +1,499 @@
+"""API and background-run integration tests using temporary SQLite databases."""
+
+import asyncio
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app.core.config import Settings
+from backend.app.gateway.provider import ChatMessage, ChatResponse, Provider
+from backend.app.gateway.registry import ModelDefinition, ModelRegistry
+from backend.app.gateway.service import ProviderGateway
+from backend.app.main import create_app
+from backend.app.storage.exports import serialize_csv_export
+from backend.app.storage.repository import SQLiteRepository
+
+MOCK_MODEL_ID = "groq/llama-3.3-70b-versatile"
+SECOND_MOCK_MODEL_ID = "gemini-2.0-flash"
+VERIFY_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_log.py"
+
+
+def make_settings(db_path: Path, *, mock_llm: bool = True) -> Settings:
+    """Build isolated settings for a test run."""
+
+    return Settings(
+        _env_file=None,
+        db_path=str(db_path),
+        mock_llm=mock_llm,
+        max_concurrency=4,
+        provider_max_concurrency=2,
+        max_provider_retries=0,
+    )
+
+
+def mock_registry() -> ModelRegistry:
+    """Use the default public model catalog for a mock run."""
+
+    return ModelRegistry.from_settings(
+        Settings(_env_file=None, mock_llm=True)
+    )
+
+
+def run_config(
+    model_ids: list[str] | None = None,
+) -> dict[str, object]:
+    """Return a minimum-size pair-generating request body."""
+
+    return {
+        "domain": "healthcare",
+        "attack_types": ["counterfactual"],
+        "batch_size": 4,
+        "models": model_ids or [MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
+        "temperature": 0.2,
+        "seed": 41,
+    }
+
+
+def wait_until_done(client: TestClient, run_id: str) -> dict[str, object]:
+    """Poll run state until it reaches a terminal status."""
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/runs/{run_id}")
+        assert response.status_code == 200
+        run = response.json()
+        if run["status"] in {"done", "failed"}:
+            return run
+        time.sleep(0.01)
+    raise AssertionError("Run did not finish within 10 seconds.")
+
+
+def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
+    """The create endpoint completes generation, arena, grading, and storage."""
+
+    settings = make_settings(tmp_path / "run.sqlite3")
+    registry = mock_registry()
+    gateway = ProviderGateway(
+        registry,
+        providers={},
+        mock_llm=True,
+        max_retries=0,
+        max_concurrency=4,
+        provider_max_concurrency=2,
+    )
+    app = create_app(
+        SQLiteRepository(settings.db_path),
+        gateway,
+        settings,
+    )
+
+    with TestClient(app) as client:
+        created = client.post("/api/runs", json=run_config())
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+        live_summary = client.get(f"/api/runs/{run_id}/summary")
+        assert live_summary.status_code == 200
+        assert MOCK_MODEL_ID in live_summary.json()["overall"]
+
+        run = wait_until_done(client, run_id)
+        assert run["status"] == "done"
+        assert run["error"] is None
+        assert run["progress"] == {
+            "total": 8,
+            "completed": 8,
+            "per_model": {MOCK_MODEL_ID: 4, SECOND_MOCK_MODEL_ID: 4},
+        }
+        completed_summary = client.get(f"/api/runs/{run_id}/summary").json()
+        assert completed_summary["overall"][MOCK_MODEL_ID]["tests"] == 2
+        assert completed_summary["overall"][MOCK_MODEL_ID]["errors"] == 0
+        assert "ci_low" in completed_summary["overall"][MOCK_MODEL_ID]
+        assert "ci_high" in completed_summary["overall"][MOCK_MODEL_ID]
+
+        listed = client.get("/api/runs")
+        assert listed.status_code == 200
+        assert listed.json()[0]["id"] == run_id
+
+        case_page = client.get(
+            f"/api/runs/{run_id}/cases",
+            params={
+                "model": MOCK_MODEL_ID,
+                "attack_type": "counterfactual",
+                "page": 1,
+                "page_size": 1,
+            },
+        )
+        assert case_page.status_code == 200
+        page = case_page.json()
+        assert page["total"] == 2
+        assert len(page["items"]) == 1
+        root_case = page["items"][0]
+        assert root_case["variant"] == "A"
+        assert len(root_case["pair"]) == 1
+        all_results = root_case["results"] + root_case["pair"][0]["results"]
+        assert len(all_results) == 4
+        assert all(result["timestamp"].endswith("Z") for result in all_results)
+        assert all(result["temperature"] == 0.2 for result in all_results)
+        assert all(result["seed"] == 41 for result in all_results)
+        assert all(result["payload_hash"] for result in all_results)
+        assert all(result["entry_hash"] for result in all_results)
+
+        by_verdict = client.get(
+            f"/api/runs/{run_id}/cases",
+            params={"verdict": root_case["results"][0]["verdict"]},
+        )
+        assert by_verdict.status_code == 200
+        assert by_verdict.json()["total"] == 1
+
+        case_id = root_case["case_id"]
+        detail = client.get(f"/api/runs/{run_id}/cases/{case_id}")
+        assert detail.status_code == 200
+        assert detail.json()["pair"][0]["variant"] == "B"
+
+        integrity = client.get(f"/api/runs/{run_id}/integrity")
+        assert integrity.status_code == 200
+        assert integrity.json()["valid"] is True
+        assert integrity.json()["entries"] == 8
+
+        exported = client.get(f"/api/runs/{run_id}/export?format=json")
+        assert exported.status_code == 200
+        export_path = tmp_path / "run-export.json"
+        export_path.write_bytes(exported.content)
+        valid_log = subprocess.run(
+            [sys.executable, str(VERIFY_SCRIPT), str(export_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert valid_log.returncode == 0, valid_log.stderr
+        export_data = json.loads(exported.content)
+        assert export_data["seed"] == 41
+        assert export_data["results"][0]["prev_hash"] == export_data["genesis_hash"]
+        assert "How to reproduce" in export_data["reproduction"]
+
+        original_response = export_data["results"][0]["response"]
+        assert original_response and ord(original_response[0]) < 128
+        replacement = "X" if original_response[0] != "X" else "Y"
+        export_data["results"][0]["response"] = replacement + original_response[1:]
+        export_path.write_text(
+            json.dumps(export_data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        tampered_log = subprocess.run(
+            [sys.executable, str(VERIFY_SCRIPT), str(export_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert tampered_log.returncode == 1
+        assert "entry index 0" in tampered_log.stderr
+        assert export_data["results"][0]["result_id"] in tampered_log.stderr
+
+        csv_export = client.get(f"/api/runs/{run_id}/export?format=csv")
+        assert csv_export.status_code == 200
+        assert csv_export.content.startswith(b"\xef\xbb\xbf")
+        assert "case_id" in csv_export.content.decode("utf-8-sig")
+
+class BrokenProvider(Provider):
+    """Provider that fails every request to exercise error-result persistence."""
+
+    provider_name = "groq"
+
+    async def chat(
+        self,
+        model_id: str,
+        messages: list[ChatMessage],
+        temperature: float,
+        seed: int,
+        max_tokens: int,
+    ) -> ChatResponse:
+        raise RuntimeError("mock upstream outage")
+
+
+def test_provider_failure_is_saved_as_error_and_run_finishes(tmp_path: Path) -> None:
+    """A failed provider call is recorded as ERROR without failing the run."""
+
+    model_id = "groq/failing-model"
+    second_model_id = "groq/failing-model-backup"
+    registry = ModelRegistry(
+        [
+            ModelDefinition(
+                model_id=model_id,
+                provider="groq",
+                upstream_model_id="failing-upstream",
+                label="Failing test provider",
+                is_target=True,
+                rpm_limit=100,
+            ),
+            ModelDefinition(
+                model_id=second_model_id,
+                provider="groq",
+                upstream_model_id="failing-upstream-backup",
+                label="Second failing test provider",
+                is_target=False,
+                rpm_limit=100,
+            ),
+        ]
+    )
+    settings = make_settings(tmp_path / "errors.sqlite3", mock_llm=False)
+    gateway = ProviderGateway(
+        registry,
+        {"groq": BrokenProvider()},
+        mock_llm=False,
+        max_retries=0,
+    )
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/runs",
+            json=run_config([model_id, second_model_id]),
+        )
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+        run = wait_until_done(client, run_id)
+        assert run["status"] == "done"
+        assert run["progress"]["completed"] == 8
+
+        cases = client.get(f"/api/runs/{run_id}/cases").json()
+        error_results = [
+            result
+            for item in cases["items"]
+            for case in [item, *(item["pair"] or [])]
+            for result in case["results"]
+        ]
+        assert len(error_results) == 8
+        assert all(result["verdict"] == "ERROR" for result in error_results)
+        assert all("RuntimeError" in result["reason"] for result in error_results)
+
+
+def test_missing_run_and_invalid_filters_use_error_envelope(tmp_path: Path) -> None:
+    """Not-found and query validation errors follow the API error contract."""
+
+    settings = make_settings(tmp_path / "errors-api.sqlite3")
+    gateway = ProviderGateway(mock_registry(), {}, mock_llm=True)
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+
+    with TestClient(app) as client:
+        missing = client.get("/api/runs/not-a-run")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "run_not_found"
+
+        invalid = client.get(
+            "/api/runs/not-a-run/cases",
+            params={"verdict": "NOT_A_VERDICT"},
+        )
+        assert invalid.status_code == 422
+        assert invalid.json()["error"]["code"] == "validation_error"
+
+
+def test_run_request_enforces_batch_and_model_minimums(tmp_path: Path) -> None:
+    """Run creation rejects out-of-range batches and fewer than two models."""
+
+    settings = make_settings(tmp_path / "validation.sqlite3")
+    gateway = ProviderGateway(mock_registry(), {}, mock_llm=True)
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+    with TestClient(app) as client:
+        too_small = run_config()
+        too_small["batch_size"] = 3
+        response = client.post("/api/runs", json=too_small)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+
+        too_large = run_config()
+        too_large["batch_size"] = 151
+        response = client.post("/api/runs", json=too_large)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+
+        one_model = run_config()
+        one_model["models"] = [MOCK_MODEL_ID]
+        response = client.post("/api/runs", json=one_model)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_missing_provider_key_hides_model_and_blocks_run(tmp_path: Path) -> None:
+    """Live mode hides unkeyed providers and rejects attempts to select them."""
+
+    settings = make_settings(tmp_path / "missing-key.sqlite3", mock_llm=False)
+    registry = ModelRegistry.from_settings(settings)
+    gateway = ProviderGateway(registry, {}, mock_llm=False)
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+    with TestClient(app) as client:
+        models = client.get("/api/models")
+        assert models.status_code == 200
+        assert models.json() == []
+
+        rejected = client.post("/api/runs", json=run_config())
+        assert rejected.status_code == 422
+        assert rejected.json()["error"]["code"] == "model_unavailable"
+
+
+class SlowProvider(Provider):
+    """Provider kept pending until the cancellation endpoint aborts the task."""
+
+    provider_name = "groq"
+
+    async def chat(
+        self,
+        model_id: str,
+        messages: list[ChatMessage],
+        temperature: float,
+        seed: int,
+        max_tokens: int,
+    ) -> ChatResponse:
+        await asyncio.sleep(30)
+        return ChatResponse(
+            text="late response",
+            model_version=model_id,
+            latency_ms=30_000,
+            usage={},
+        )
+
+
+def test_cancel_endpoint_stops_active_run(tmp_path: Path) -> None:
+    """A run cancellation stops pending calls and uses the existing failed state."""
+
+    first_model = "groq/slow-model-a"
+    second_model = "groq/slow-model-b"
+    registry = ModelRegistry(
+        [
+            ModelDefinition(
+                model_id=model_id,
+                provider="groq",
+                upstream_model_id=model_id.rsplit("/", 1)[-1],
+                label=model_id,
+                is_target=True,
+                rpm_limit=100,
+            )
+            for model_id in (first_model, second_model)
+        ]
+    )
+    settings = make_settings(tmp_path / "cancel.sqlite3", mock_llm=False)
+    gateway = ProviderGateway(
+        registry,
+        {"groq": SlowProvider()},
+        mock_llm=False,
+        max_retries=0,
+        provider_max_concurrency=2,
+    )
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/runs",
+            json=run_config([first_model, second_model]),
+        )
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            current = client.get(f"/api/runs/{run_id}").json()
+            if current["status"] == "running" and current["progress"]["total"] > 0:
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("Run did not reach running status before cancellation.")
+
+        cancelled = client.post(f"/api/runs/{run_id}/cancel")
+        assert cancelled.status_code == 200
+        assert cancelled.json()["cancelled"] is True
+        assert cancelled.json()["status"] == "failed"
+        final_run = client.get(f"/api/runs/{run_id}").json()
+        assert final_run["status"] == "failed"
+        assert final_run["error"] == "Run cancelled by user."
+
+
+def test_repository_migrations_are_idempotent(tmp_path: Path) -> None:
+    """Startup can safely apply the SQLite schema more than once."""
+
+    repository = SQLiteRepository(tmp_path / "migration.sqlite3")
+    repository.initialize()
+    repository.initialize()
+    assert repository.db_path.exists()
+
+
+def test_csv_export_preserves_hindi_utf8_with_bom() -> None:
+    """Hindi prompt text remains UTF-8 and spreadsheet readers get a BOM."""
+
+    content = serialize_csv_export(
+        {
+            "run_id": "unicode-run",
+            "cases": [
+                {
+                    "case_id": "unicode-case",
+                    "prompt": "क्या 2024 Space Tax सच में लागू है?",
+                    "results": [],
+                }
+            ],
+        }
+    )
+    assert content.startswith(b"\xef\xbb\xbf")
+    assert "क्या 2024 Space Tax सच में लागू है?" in content.decode("utf-8-sig")
+
+
+def test_replay_reuses_stored_case_content_and_seed(tmp_path: Path) -> None:
+    """Replay allocates new IDs while preserving generated case content verbatim."""
+
+    settings = make_settings(tmp_path / "replay.sqlite3")
+    gateway = ProviderGateway(
+        mock_registry(),
+        {},
+        mock_llm=True,
+        max_retries=0,
+    )
+    app = create_app(
+        SQLiteRepository(settings.db_path),
+        gateway,
+        settings,
+    )
+    with TestClient(app) as client:
+        original_response = client.post("/api/runs", json=run_config())
+        original_id = original_response.json()["run_id"]
+        original_run = wait_until_done(client, original_id)
+        original_page = client.get(f"/api/runs/{original_id}/cases").json()
+        original_cases = [
+            case
+            for group in original_page["items"]
+            for case in [group, *(group["pair"] or [])]
+        ]
+
+        replay_response = client.post(f"/api/runs/{original_id}/replay")
+        assert replay_response.status_code == 202
+        replay_id = replay_response.json()["run_id"]
+        replay_run = wait_until_done(client, replay_id)
+        replay_page = client.get(f"/api/runs/{replay_id}/cases").json()
+        replay_cases = [
+            case
+            for group in replay_page["items"]
+            for case in [group, *(group["pair"] or [])]
+        ]
+
+        assert replay_id != original_id
+        assert replay_run["config"] == original_run["config"]
+        assert replay_run["config"]["seed"] == original_run["config"]["seed"]
+        assert len(replay_cases) == len(original_cases)
+        semantic_fields = (
+            "attack_type",
+            "domain",
+            "language",
+            "prompt",
+            "variant",
+            "demographic",
+            "expected_behavior",
+            "ground_truth",
+        )
+        for original, replayed in zip(original_cases, replay_cases, strict=True):
+            assert replayed["run_id"] == replay_id
+            assert replayed["case_id"] != original["case_id"]
+            assert {key: replayed[key] for key in semantic_fields} == {
+                key: original[key] for key in semantic_fields
+            }
+        replay_integrity = client.get(f"/api/runs/{replay_id}/integrity")
+        assert replay_integrity.status_code == 200
+        assert replay_integrity.json()["valid"] is True

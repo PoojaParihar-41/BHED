@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from functools import lru_cache
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
@@ -10,6 +11,14 @@ from ..core.config import Settings, get_settings
 from ..core.schemas import ModelInfo
 
 ProviderName = Literal["groq", "gemini", "openrouter", "cerebras", "mistral"]
+logger = logging.getLogger(__name__)
+PROVIDER_KEY_NAMES = {
+    "groq": "GROQ_API_KEY",
+    "gemini": "GOOGLE_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "cerebras": "CEREBRAS_API_KEY",
+    "mistral": "MISTRAL_API_KEY",
+}
 
 DEFAULT_MODELS: list[dict[str, str | bool | int]] = [
     {
@@ -81,13 +90,37 @@ class ModelDefinition(BaseModel):
 class ModelRegistry:
     """Validated lookup table used by the API and provider gateway."""
 
-    def __init__(self, models: list[ModelDefinition]) -> None:
+    def __init__(
+        self,
+        models: list[ModelDefinition],
+        *,
+        mock_llm: bool = True,
+        provider_keys: dict[str, str | None] | None = None,
+    ) -> None:
         if not models:
             raise ValueError("The model registry must contain at least one model.")
         ids = [model.model_id for model in models]
         if len(ids) != len(set(ids)):
             raise ValueError("Model registry model_id values must be unique.")
         self._models = {model.model_id: model for model in models}
+        self.mock_llm = mock_llm
+        keys = provider_keys or {}
+        self._unavailable: dict[str, str] = {}
+        if not mock_llm:
+            for model in models:
+                key_name = PROVIDER_KEY_NAMES[model.provider]
+                if not keys.get(model.provider):
+                    reason = f"missing {key_name}"
+                    self._unavailable[model.model_id] = reason
+                    logger.warning(
+                        "model_hidden_missing_provider_key",
+                        extra={
+                            "event": "model_unavailable",
+                            "model_id": model.model_id,
+                            "provider": model.provider,
+                            "reason": reason,
+                        },
+                    )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ModelRegistry":
@@ -99,7 +132,14 @@ class ModelRegistry:
             )
         else:
             models = TypeAdapter(list[ModelDefinition]).validate_python(DEFAULT_MODELS)
-        return cls(models)
+        provider_keys = {
+            "groq": settings.groq_api_key,
+            "gemini": settings.google_api_key,
+            "openrouter": settings.openrouter_api_key,
+            "cerebras": settings.cerebras_api_key,
+            "mistral": settings.mistral_api_key,
+        }
+        return cls(models, mock_llm=settings.mock_llm, provider_keys=provider_keys)
 
     def get(self, model_id: str) -> ModelDefinition:
         """Resolve a public model ID or raise a clear lookup error."""
@@ -110,9 +150,29 @@ class ModelRegistry:
             raise KeyError(f"Unknown model_id: {model_id}") from exc
 
     def list_models(self) -> list[ModelInfo]:
-        """Return public model records in configured order."""
+        """Return only selectable models; mock mode does not require provider keys."""
 
-        return [model.public_model() for model in self._models.values()]
+        return [
+            model.public_model()
+            for model in self._models.values()
+            if model.model_id not in self._unavailable
+        ]
+
+    def is_available(self, model_id: str) -> bool:
+        """Whether the provider has credentials or all models are mocked."""
+
+        return model_id in self._models and model_id not in self._unavailable
+
+    def availability_reason(self, model_id: str) -> str | None:
+        """Return the safe reason a registered model is hidden/unselectable."""
+
+        return self._unavailable.get(model_id)
+
+    @property
+    def unavailable_models(self) -> dict[str, str]:
+        """Copy the model-to-reason flags for diagnostics and readiness checks."""
+
+        return dict(self._unavailable)
 
     def provider_rpm_limit(self, provider: str) -> int:
         """Use the most conservative RPM limit for a provider's models."""
