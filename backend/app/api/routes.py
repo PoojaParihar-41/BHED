@@ -270,8 +270,6 @@ async def replay_run(
             detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
         ) from exc
     return ReplayResponse(run_id=replay_run_id)
-
-
 @router.post(
     "/runs/{run_id}/cancel",
     response_model=RunCancellationResponse,

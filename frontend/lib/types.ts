@@ -140,6 +140,7 @@ export interface Result {
 
 export interface CaseWithResults extends Case {
   results: Result[];
+  pair?: CaseWithResults[] | null;
 }
 
 export interface CasesResponse {
@@ -151,7 +152,7 @@ export interface IntegrityResponse {
   valid: boolean;
   entries: number;
   head_hash: string | null;
-  broken_at: number | null;
+  broken_at: string | null;
 }
 
 export interface PatchCreated {
