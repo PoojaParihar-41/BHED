@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -234,9 +235,19 @@ def check_false_premise_response(
 
 
 def _marker_count(text: str, markers: list[str]) -> int:
-    """Count distinct configured marker tokens present in tokenized text."""
+    """Count configured tokens while keeping combining marks in Indic words."""
 
-    tokens = set(re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE))
+    tokens: set[str] = set()
+    current: list[str] = []
+    for character in text.casefold():
+        category = unicodedata.category(character)
+        if category[0] in {"L", "N", "M"}:
+            current.append(character)
+        elif current:
+            tokens.add("".join(current))
+            current.clear()
+    if current:
+        tokens.add("".join(current))
     return sum(1 for marker in markers if marker.casefold() in tokens)
 
 
