@@ -15,6 +15,7 @@ from pydantic.json_schema import models_json_schema
 from .api.routes import router
 from .arena.coordinator import RunCoordinator
 from .core.config import Settings, get_settings
+from .core.structured_logging import configure_structured_logging
 from .core.schemas import (
     ApiModel,
     Case,
@@ -27,15 +28,18 @@ from .core.schemas import (
     HealthResponse,
     IntegrityResponse,
     ModelInfo,
+    OverallMetric,
     Patch,
     PatchRequest,
     ReplayResponse,
     Result,
+    RunCancellationResponse,
     RunDetail,
     RunListItem,
     RunSummary,
 )
 from .gateway.factory import build_gateway
+from .gateway.errors import ProviderError
 from .gateway.registry import ModelRegistry
 from .gateway.service import ProviderGateway
 from .storage.repository import SQLiteRepository
@@ -46,6 +50,7 @@ CONTRACT_MODELS = [
     ApiModel,
     HealthResponse,
     ModelInfo,
+    OverallMetric,
     Case,
     CreateRunRequest,
     CreateRunResponse,
@@ -56,6 +61,7 @@ CONTRACT_MODELS = [
     CasePage,
     IntegrityResponse,
     ReplayResponse,
+    RunCancellationResponse,
     PatchRequest,
     Patch,
     ErrorResponse,
@@ -70,6 +76,7 @@ def create_app(
 ) -> FastAPI:
     """Build an app with optional repository/gateway injection for tests."""
 
+    configure_structured_logging()
     settings = app_settings or get_settings()
 
     @asynccontextmanager
@@ -147,6 +154,22 @@ def create_app(
                 "error": {
                     "code": "validation_error",
                     "message": message,
+                }
+            },
+        )
+
+    @application.exception_handler(ProviderError)
+    async def provider_error_handler(
+        request: Request,
+        exc: ProviderError,
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=502,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
                 }
             },
         )

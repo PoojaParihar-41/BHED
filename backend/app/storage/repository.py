@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -13,8 +14,8 @@ from ..core.schemas import (
     Case,
     CasePage,
     CaseWithResults,
-    CreateRunRequest,
     Result,
+    RunConfig,
     RunDetail,
     IntegrityResponse,
     RunListItem,
@@ -41,6 +42,16 @@ def iso_utc(value: datetime | None = None) -> str:
 
     stamp = value or utc_now()
     return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@dataclass(frozen=True)
+class SummarySnapshot:
+    """Consistent run inputs and cache revision for summary aggregation."""
+
+    run: RunDetail
+    cases: list[Case]
+    results: list[Result]
+    revision: tuple[str, int, int, str]
 
 
 class SQLiteRepository:
@@ -168,7 +179,7 @@ class SQLiteRepository:
                 (iso_utc(),),
             )
 
-    def create_run(self, run_id: str, config: CreateRunRequest) -> RunDetail:
+    def create_run(self, run_id: str, config: RunConfig) -> RunDetail:
         """Persist a queued run and initialize per-model progress counters."""
 
         created_at = iso_utc()
@@ -210,6 +221,91 @@ class SQLiteRepository:
         if row is None:
             return None
         return _run_detail_from_row(row)
+
+    def get_summary_revision(
+        self,
+        run_id: str,
+    ) -> tuple[str, int, int, str] | None:
+        """Return a cheap invalidation key for live summary caching."""
+
+        with self._connection() as connection:
+            run = connection.execute(
+                """
+                SELECT status, progress_completed, progress_total, genesis_hash
+                FROM runs WHERE id = ?
+                """,
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                return None
+            result = connection.execute(
+                """
+                SELECT r.entry_hash
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                ORDER BY r.sequence DESC
+                LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()
+        head_hash = result["entry_hash"] if result else run["genesis_hash"]
+        return (
+            run["status"],
+            run["progress_completed"],
+            run["progress_total"],
+            head_hash,
+        )
+
+    def get_summary_snapshot(self, run_id: str) -> SummarySnapshot | None:
+        """Load run, cases, and results from one consistent SQLite read."""
+
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            run_row = connection.execute(
+                "SELECT * FROM runs WHERE id = ?",
+                (run_id,),
+            ).fetchone()
+            if run_row is None:
+                return None
+            case_rows = connection.execute(
+                "SELECT * FROM cases WHERE run_id = ? ORDER BY rowid",
+                (run_id,),
+            ).fetchall()
+            result_rows = connection.execute(
+                """
+                SELECT r.result_json
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                ORDER BY r.sequence
+                """,
+                (run_id,),
+            ).fetchall()
+            head_row = connection.execute(
+                """
+                SELECT r.entry_hash
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                ORDER BY r.sequence DESC
+                LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()
+        run = _run_detail_from_row(run_row)
+        results = [
+            Result.model_validate_json(row["result_json"])
+            for row in result_rows
+        ]
+        return SummarySnapshot(
+            run=run,
+            cases=[_case_from_row(row) for row in case_rows],
+            results=results,
+            revision=(
+                run.status.value,
+                run.progress.completed,
+                run.progress.total,
+                head_row["entry_hash"] if head_row else run_genesis_hash(run_id),
+            ),
+        )
 
     def list_runs(self) -> list[RunListItem]:
         """Return runs newest-first in the public listing shape."""
@@ -656,7 +752,7 @@ class SQLiteRepository:
 
 
 def _run_detail_from_row(row: sqlite3.Row) -> RunDetail:
-    config = CreateRunRequest.model_validate_json(row["config_json"])
+    config = RunConfig.model_validate_json(row["config_json"])
     return RunDetail(
         run_id=row["id"],
         status=row["status"],
