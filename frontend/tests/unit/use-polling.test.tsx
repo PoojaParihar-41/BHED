@@ -1,4 +1,4 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePolling } from "@/hooks/use-polling";
 
@@ -7,10 +7,12 @@ const stopWhenOnline = (value: string) => value === "online";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("usePolling", () => {
   it("polls on the interval and stops when the terminal state arrives", async () => {
+    vi.useFakeTimers();
     const reader = vi
       .fn<() => Promise<{ status: string }>>()
       .mockResolvedValueOnce({ status: "running" })
@@ -22,21 +24,26 @@ describe("usePolling", () => {
       }),
     );
 
-    await waitFor(() => expect(result.current.data?.status).toBe("running"), {
-      interval: 1,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.data?.status).toBe("running");
     expect(reader).toHaveBeenCalledTimes(1);
 
-    await waitFor(() => expect(result.current.data?.status).toBe("done"), {
-      interval: 1,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
     });
+    expect(result.current.data?.status).toBe("done");
     expect(reader).toHaveBeenCalledTimes(2);
 
-    await new Promise((resolve) => window.setTimeout(resolve, 35));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35);
+    });
     expect(reader).toHaveBeenCalledTimes(2);
   });
 
   it("backs off after errors and resumes polling on recovery", async () => {
+    vi.useFakeTimers();
     const reader = vi
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(new Error("offline"))
@@ -49,14 +56,21 @@ describe("usePolling", () => {
       }),
     );
 
-    await waitFor(() => expect(result.current.error?.message).toBe("offline"), {
-      interval: 1,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.error?.message).toBe("offline");
+    expect(reader).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29);
     });
     expect(reader).toHaveBeenCalledTimes(1);
 
-    await waitFor(() => expect(result.current.data).toBe("online"), {
-      interval: 1,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
     });
+    expect(result.current.data).toBe("online");
     expect(result.current.error).toBeNull();
     expect(reader).toHaveBeenCalledTimes(2);
   });

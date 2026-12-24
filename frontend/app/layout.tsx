@@ -30,11 +30,13 @@ export default function RootLayout({
         <LanguageProvider>
           <ToastProvider>
             <ThemeSync />
-            <header className="relative z-20 border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
+            <header className="site-chrome relative z-20 border-b border-line/80 bg-canvas/80 backdrop-blur-xl">
               <ResponsiveNav />
             </header>
             <main className="page-shell flex-1 py-8 sm:py-14">{children}</main>
-            <SiteFooter />
+            <div className="site-chrome">
+              <SiteFooter />
+            </div>
           </ToastProvider>
         </LanguageProvider>
       </body>

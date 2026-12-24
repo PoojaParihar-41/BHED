@@ -7,6 +7,7 @@ import { useLanguage } from "@/components/i18n/language-provider";
 
 const links = [
   { key: "navRunLab", href: "/run-lab" },
+  { key: "navGuidedDemo", href: "/guided-demo" },
   { key: "navHistory", href: "/history" },
   { key: "navSettings", href: "/settings" },
   { key: "navAbout", href: "/about" },

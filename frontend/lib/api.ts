@@ -23,6 +23,7 @@ import type {
   RunSummary,
 } from "@/lib/types";
 import { getClientSettings } from "@/lib/client-settings";
+import { mockPatchStatusAt } from "@/lib/patch-progress";
 
 const typedModelsFixture = modelsFixture as Model[];
 const typedRunListFixture = runListFixture as RunListItem[];
@@ -37,7 +38,7 @@ const typedPatchFixture = patchFixture as Patch;
 
 const mockDelayMs = 250;
 const mockRuns = new Map<string, MockRun>();
-const mockPatches = new Map<string, Patch>();
+const mockPatches = new Map<string, { patch: Patch; startedAt: number }>();
 
 export type MockIntegrityScenario = "valid" | "tampered" | "error";
 
@@ -468,7 +469,8 @@ export async function createPatch(
     patch.patch_id = patchId;
     patch.run_id = runId;
     patch.model_id = modelId;
-    mockPatches.set(patchId, patch);
+    patch.status = mockPatchStatusAt(0);
+    mockPatches.set(patchId, { patch, startedAt: Date.now() });
     return { patch_id: patchId };
   }
   return request(`/api/runs/${encodeURIComponent(runId)}/patch`, {
@@ -481,8 +483,11 @@ export async function createPatch(
 export async function getPatch(patchId: string): Promise<Patch> {
   if (getClientSettings().useMock) {
     await delayMock();
-    const patch = mockPatches.get(patchId);
-    return clone(patch ?? typedPatchFixture);
+    const mockPatch = mockPatches.get(patchId);
+    if (!mockPatch) return clone(typedPatchFixture);
+    const patch = clone(mockPatch.patch);
+    patch.status = mockPatchStatusAt(Date.now() - mockPatch.startedAt);
+    return patch;
   }
   return request(`/api/patches/${encodeURIComponent(patchId)}`);
 }
