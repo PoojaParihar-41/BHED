@@ -16,10 +16,13 @@ from ..core.schemas import (
     IntegrityResponse,
     ModelInfo,
     ReplayResponse,
+    RunCancellationResponse,
     RunDetail,
     RunListItem,
+    RunSummary,
     Verdict,
 )
+from ..core.summary import SummaryCacheKey, build_run_summary, summary_cache
 from ..storage.exports import serialize_csv_export, serialize_json_export
 
 router = APIRouter(prefix="/api")
@@ -61,9 +64,10 @@ async def create_run(
     try:
         run_id = await request.app.state.run_coordinator.submit(config)
     except ValueError as exc:
+        code = "model_unavailable" if "unavailable:" in str(exc) else "unknown_model"
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "unknown_model", "message": str(exc)},
+            status_code=422,
+            detail={"code": code, "message": str(exc)},
         ) from exc
     return CreateRunResponse(run_id=run_id)
 
@@ -86,6 +90,46 @@ async def get_run(run_id: str, request: Request) -> RunDetail:
             detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
         )
     return run
+
+
+@router.get(
+    "/runs/{run_id}/summary",
+    response_model=RunSummary,
+    response_model_exclude_none=True,
+    tags=["runs"],
+)
+async def get_run_summary(run_id: str, request: Request) -> RunSummary:
+    """Return cached or freshly computed pair-aware metrics for a live run."""
+
+    revision = await _repository_call(request, "get_summary_revision", run_id)
+    if revision is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
+        )
+    cache_key: SummaryCacheKey = (run_id, *revision)
+    cached = summary_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    snapshot = await _repository_call(request, "get_summary_snapshot", run_id)
+    if snapshot is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
+        )
+    snapshot_key: SummaryCacheKey = (run_id, *snapshot.revision)
+    cached_snapshot = summary_cache.get(snapshot_key)
+    if cached_snapshot is not None:
+        return cached_snapshot
+    summary = build_run_summary(
+        run_id,
+        snapshot.run.config,
+        snapshot.cases,
+        snapshot.results,
+    )
+    summary_cache.set(snapshot_key, summary)
+    return summary
 
 
 @router.get("/runs/{run_id}/cases", response_model=CasePage, tags=["runs"])
@@ -226,3 +270,23 @@ async def replay_run(
             detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
         ) from exc
     return ReplayResponse(run_id=replay_run_id)
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=RunCancellationResponse,
+    tags=["runs"],
+)
+async def cancel_run(
+    run_id: str,
+    request: Request,
+) -> RunCancellationResponse:
+    """Stop an active run; the existing run-state contract records it as failed."""
+
+    cancellation = await request.app.state.run_coordinator.cancel(run_id)
+    if cancellation is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "run_not_found", "message": f"Run {run_id} was not found."},
+        )
+    return cancellation

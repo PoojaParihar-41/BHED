@@ -6,17 +6,17 @@ from typing import Any
 
 from .schemas import (
     Case,
-    CreateRunRequest,
     DeterministicCheck,
     Evidence,
     JudgeResult,
     Result,
+    RunConfig,
     Verdict,
 )
 
 
 def generate_cases(
-    config: CreateRunRequest,
+    config: RunConfig,
     *,
     run_id: str,
     mock_llm: bool,
