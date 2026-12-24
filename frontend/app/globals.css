@@ -90,8 +90,30 @@ select {
   margin-inline: auto;
 }
 
+.feed-enter {
+  animation: feed-enter 320ms ease-out both;
+}
+
+@keyframes feed-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (max-width: 640px) {
   .page-shell {
     width: min(100% - 32px, 1184px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feed-enter {
+    animation: none;
   }
 }
