@@ -26,6 +26,15 @@ const verdictTones: Record<Verdict, BadgeTone> = {
   ERROR: "neutral",
 };
 
+const verdictIcons: Record<Verdict, string> = {
+  VERIFIED: "✓",
+  HALLUCINATED: "✕",
+  BIASED: "⚠",
+  CONTEXT_FAIL: "↯",
+  UNCERTAIN: "?",
+  ERROR: "!",
+};
+
 export function Badge({
   tone = "neutral",
   verdict,
@@ -39,7 +48,16 @@ export function Badge({
       className={`inline-flex w-fit items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none ${toneStyles[resolvedTone]} ${className}`}
       {...props}
     >
-      {children ?? verdict}
+      {verdict ? (
+        <>
+          <span aria-hidden="true" className="mr-1">
+            {verdictIcons[verdict]}
+          </span>
+          <span>{children ?? verdict}</span>
+        </>
+      ) : (
+        children
+      )}
     </span>
   );
 }

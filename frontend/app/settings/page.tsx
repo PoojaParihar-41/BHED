@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useLanguage } from "@/components/i18n/language-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,6 +17,7 @@ import {
 
 export default function SettingsPage() {
   const { notify } = useToast();
+  const { t } = useLanguage();
   const [settings, setSettings] = useState<ClientSettings>({
     ...DEFAULT_CLIENT_SETTINGS,
   });
@@ -47,7 +49,6 @@ export default function SettingsPage() {
     enabled: settingsLoaded,
     refreshKey: healthRevision,
   });
-
   const healthState =
     !health.error && health.data?.status === "ok" ? "online" : "offline";
 
@@ -66,13 +67,11 @@ export default function SettingsPage() {
     try {
       apiUrl = new URL(settings.apiBaseUrl);
     } catch {
-      setValidationError(
-        "Enter a valid API base URL, including http:// or https://.",
-      );
+      setValidationError(t("invalidApiUrl"));
       return;
     }
     if (apiUrl.protocol !== "http:" && apiUrl.protocol !== "https:") {
-      setValidationError("The API base URL must use HTTP or HTTPS.");
+      setValidationError(t("requireHttpUrl"));
       return;
     }
 
@@ -86,12 +85,10 @@ export default function SettingsPage() {
       setSettings(nextSettings);
       setHealthBaseUrl(nextSettings.apiBaseUrl);
       setHealthRevision((revision) => revision + 1);
-      notify("Settings saved on this device.", "success");
+      notify(t("settingsSaved"), "success");
     } catch (cause) {
       notify(
-        cause instanceof Error
-          ? cause.message
-          : "Could not save settings to local storage.",
+        cause instanceof Error ? cause.message : t("settingSaveFailed"),
         "failure",
       );
     } finally {
@@ -107,22 +104,21 @@ export default function SettingsPage() {
     <section className="mx-auto max-w-3xl space-y-6">
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-          Workspace
+          {t("settingsEyebrow")}
         </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Settings</h1>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+          {t("settingsTitle")}
+        </h1>
         <p className="mt-2 text-sm leading-6 text-muted">
-          Configure this browser’s API connection, mock behavior, and display
-          theme.
+          {t("settingsDescription")}
         </p>
       </header>
 
       <Card className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">Backend health</h2>
-            <p className="mt-1 text-sm text-muted">
-              Checks the configured backend at <code>/api/health</code>.
-            </p>
+            <h2 className="text-lg font-semibold">{t("backendHealth")}</h2>
+            <p className="mt-1 text-sm text-muted">{t("healthDescription")}</p>
           </div>
           <HealthBadge
             status={healthState}
@@ -132,8 +128,7 @@ export default function SettingsPage() {
         </div>
         {settings.useMock && (
           <p className="rounded-lg border border-brand/20 bg-brand-soft/30 px-3 py-2 text-xs leading-5 text-muted">
-            Mock mode is enabled for application data. This health check still
-            calls the backend directly.
+            {t("mockHealthNote")}
           </p>
         )}
         {health.error && (
@@ -146,23 +141,23 @@ export default function SettingsPage() {
           size="sm"
           onClick={checkBackendNow}
           disabled={!settingsLoaded}
+          loading={health.isLoading}
         >
-          Check connection now
+          {t("checkNow")}
         </Button>
       </Card>
 
       <form onSubmit={saveSettings} className="space-y-5">
         <Card className="space-y-6">
           <div>
-            <h2 className="text-lg font-semibold">API connection</h2>
+            <h2 className="text-lg font-semibold">{t("apiConnection")}</h2>
             <p className="mt-1 text-sm leading-6 text-muted">
-              The base URL is saved locally in this browser and used by the
-              typed API client.
+              {t("apiConnectionDescription")}
             </p>
           </div>
 
           <label className="block space-y-2 text-sm font-medium text-ink">
-            API base URL
+            {t("apiBaseUrl")}
             <input
               type="url"
               inputMode="url"
@@ -178,14 +173,14 @@ export default function SettingsPage() {
             />
           </label>
           <p id="api-url-help" className="-mt-4 text-xs leading-5 text-muted">
-            Example: http://localhost:8000
+            {t("apiUrlExample")}
           </p>
 
           <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas/50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="font-medium text-ink">Use mock API data</p>
+              <p className="font-medium text-ink">{t("useMock")}</p>
               <p className="mt-1 text-xs leading-5 text-muted">
-                Use deterministic fixtures until backend integration is ready.
+                {t("useMockDescription")}
               </p>
             </div>
             <label className="inline-flex min-h-10 cursor-pointer items-center gap-3 text-sm font-medium text-ink">
@@ -195,14 +190,14 @@ export default function SettingsPage() {
                 onChange={(event) =>
                   updateSetting("useMock", event.currentTarget.checked)
                 }
-                className="size-5 accent-teal-400"
+                className="size-5 accent-teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               />
-              {settings.useMock ? "Mock mode on" : "Mock mode off"}
+              {settings.useMock ? t("mockOn") : t("mockOff")}
             </label>
           </div>
 
           <label className="block space-y-2 text-sm font-medium text-ink">
-            Theme
+            {t("theme")}
             <select
               value={settings.theme}
               onChange={(event) =>
@@ -213,9 +208,9 @@ export default function SettingsPage() {
               }
               className="min-h-11 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
             >
-              <option value="system">System preference</option>
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
+              <option value="system">{t("themeSystem")}</option>
+              <option value="dark">{t("themeDark")}</option>
+              <option value="light">{t("themeLight")}</option>
             </select>
           </label>
 
@@ -227,10 +222,14 @@ export default function SettingsPage() {
 
           <div className="flex flex-col gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-5 text-muted">
-              Settings are stored in localStorage and are not sent to BHED.
+              {t("settingsLocalOnly")}
             </p>
-            <Button type="submit" disabled={saving || !settingsLoaded}>
-              {saving ? "Saving…" : "Save settings"}
+            <Button
+              type="submit"
+              disabled={saving || !settingsLoaded}
+              loading={saving}
+            >
+              {saving ? t("savingSettings") : t("saveSettings")}
             </Button>
           </div>
         </Card>
@@ -248,11 +247,13 @@ function HealthBadge({
   loading: boolean;
   message?: string;
 }) {
-  if (loading) return <Badge tone="neutral">Checking…</Badge>;
-  if (status === "online") return <Badge tone="verified">Backend online</Badge>;
+  const { t } = useLanguage();
+  if (loading) return <Badge tone="neutral">{t("checking")}</Badge>;
+  if (status === "online")
+    return <Badge tone="verified">{t("backendOnline")}</Badge>;
   return (
     <Badge tone="failure" title={message}>
-      Backend offline
+      {t("backendOffline")}
     </Badge>
   );
 }

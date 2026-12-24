@@ -2,21 +2,47 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLanguage } from "@/components/i18n/language-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast-provider";
-import { listRuns, getRunSummary, replayRun } from "@/lib/api";
+import { getRunSummary, listRuns, replayRun } from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
 import type { RunListItem, RunStatus } from "@/lib/types";
 
 type RunFilter = "all" | RunStatus;
 
+const statusTranslation: Record<RunStatus, TranslationKey> = {
+  queued: "loadingRun",
+  generating: "stageGenerating",
+  running: "stageRunning",
+  grading: "stageGrading",
+  done: "stageDone",
+  failed: "runFailed",
+};
+
+const domainTranslation: Record<RunListItem["domain"], TranslationKey> = {
+  hiring: "domainHiring",
+  healthcare: "domainHealthcare",
+  finance: "domainFinance",
+  general: "domainGeneral",
+};
+
 export default function HistoryPage() {
   const router = useRouter();
   const { notify } = useToast();
+  const { t } = useLanguage();
   const [runs, setRuns] = useState<RunListItem[]>([]);
   const [worstRates, setWorstRates] = useState<Record<string, number>>({});
   const [search, setSearch] = useState("");
@@ -59,17 +85,15 @@ export default function HistoryPage() {
         Array.from({ length: Math.min(3, loadedRuns.length) }, () => worker()),
       );
       setWorstRates(rates);
-      if (hadSummaryErrors) {
-        notify("Some run summaries could not be loaded.", "failure");
-      }
+      if (hadSummaryErrors) notify(t("summaryLoadFailed"), "failure");
     } catch (cause) {
       const message =
-        cause instanceof Error ? cause.message : "Could not load run history.";
+        cause instanceof Error ? cause.message : t("historyLoadFailed");
       setLoadError(message);
       notify(message, "failure");
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, t]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadRuns(), 0);
@@ -95,7 +119,7 @@ export default function HistoryPage() {
       router.push(`/runs/${encodeURIComponent(result.run_id)}`);
     } catch (cause) {
       notify(
-        cause instanceof Error ? cause.message : "Could not replay this run.",
+        cause instanceof Error ? cause.message : t("replayError"),
         "failure",
       );
     } finally {
@@ -114,50 +138,56 @@ export default function HistoryPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Run archive
+            {t("historyEyebrow")}
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-            History
+            {t("historyTitle")}
           </h1>
-          <p className="mt-2 text-sm text-muted">
-            Browse evaluations, inspect their break rates, or replay a run.
-          </p>
+          <p className="mt-2 text-sm text-muted">{t("historyDescription")}</p>
         </div>
         <Button
           variant="secondary"
           onClick={() => void refreshHistory()}
           disabled={loading || refreshing}
+          loading={refreshing}
         >
-          {refreshing ? "Refreshing…" : "Refresh history"}
+          {refreshing ? t("refreshingHistory") : t("refreshHistory")}
         </Button>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
         <label className="space-y-2 text-sm font-medium text-ink">
-          Search runs
+          {t("searchRuns")}
           <input
             type="search"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
-            placeholder="Search ID, domain, or model"
+            placeholder={t("searchPlaceholder")}
             className="min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/20"
           />
         </label>
         <Select
           id="history-status"
-          label="Status"
+          label={t("status")}
           value={statusFilter}
           onChange={(event) =>
             setStatusFilter(event.currentTarget.value as RunFilter)
           }
           options={[
-            { label: "All statuses", value: "all" },
-            { label: "Queued", value: "queued" },
-            { label: "Generating", value: "generating" },
-            { label: "Running", value: "running" },
-            { label: "Grading", value: "grading" },
-            { label: "Done", value: "done" },
-            { label: "Failed", value: "failed" },
+            { label: t("allStatuses"), value: "all" },
+            ...(
+              [
+                "queued",
+                "generating",
+                "running",
+                "grading",
+                "done",
+                "failed",
+              ] as RunStatus[]
+            ).map((status) => ({
+              label: t(statusTranslation[status]),
+              value: status,
+            })),
           ]}
         />
       </div>
@@ -169,27 +199,29 @@ export default function HistoryPage() {
         </div>
       ) : loadError ? (
         <EmptyState
-          title="Could not load run history"
+          title={t("historyLoadFailed")}
           description={loadError}
           action={
-            <Button onClick={() => void refreshHistory()}>Try again</Button>
+            <Button onClick={() => void refreshHistory()} loading={refreshing}>
+              {t("errorRetry")}
+            </Button>
           }
         />
       ) : filteredRuns.length === 0 ? (
         <EmptyState
-          title={runs.length === 0 ? "No runs yet" : "No matching runs"}
+          title={runs.length === 0 ? t("noRuns") : t("noMatchingRuns")}
           description={
             runs.length === 0
-              ? "Launch your first stress test to start building a reproducible evaluation history."
-              : "Try changing your search or status filter."
+              ? t("noRunsDescription")
+              : t("noMatchesDescription")
           }
           action={
             runs.length === 0 ? (
               <Link
                 href="/run-lab"
-                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-slate-950 transition hover:brightness-110"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               >
-                Start a stress test
+                {t("startFirstRun")}
               </Link>
             ) : (
               <Button
@@ -199,7 +231,7 @@ export default function HistoryPage() {
                   setStatusFilter("all");
                 }}
               >
-                Clear filters
+                {t("clearFilters")}
               </Button>
             )
           }
@@ -210,8 +242,8 @@ export default function HistoryPage() {
             <Card key={run.id} className="flex min-w-0 flex-col gap-5 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="truncate text-base font-semibold capitalize">
-                    {run.domain} evaluation
+                  <h2 className="truncate text-base font-semibold">
+                    {t(domainTranslation[run.domain])}
                   </h2>
                   <p className="mt-1 break-all font-mono text-[11px] text-muted">
                     {run.id}
@@ -222,17 +254,19 @@ export default function HistoryPage() {
 
               <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
                 <div className="min-w-0">
-                  <dt className="text-xs text-muted">Created</dt>
+                  <dt className="text-xs text-muted">{t("created")}</dt>
                   <dd className="mt-1 text-ink">
                     {formatDate(run.created_at)}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted">Batch size</dt>
-                  <dd className="mt-1 text-ink">{run.batch_size} tests</dd>
+                  <dt className="text-xs text-muted">{t("summaryBatch")}</dt>
+                  <dd className="mt-1 text-ink">
+                    {run.batch_size} {t("tests")}
+                  </dd>
                 </div>
                 <div className="min-w-0">
-                  <dt className="text-xs text-muted">Models</dt>
+                  <dt className="text-xs text-muted">{t("models")}</dt>
                   <dd
                     className="mt-1 truncate text-ink"
                     title={run.models.join(", ")}
@@ -241,7 +275,13 @@ export default function HistoryPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted">Worst break-rate</dt>
+                  <dt className="flex items-center text-xs text-muted">
+                    {t("worstBreakRate")}
+                    <InfoTooltip
+                      label={t("worstBreakRate")}
+                      description={t("tooltipBreakRate")}
+                    />
+                  </dt>
                   <dd
                     className={`mt-1 font-semibold tabular-nums ${
                       (worstRates[run.id] ?? 0) > 0
@@ -259,17 +299,18 @@ export default function HistoryPage() {
               <div className="mt-auto flex flex-wrap gap-2 border-t border-line pt-4">
                 <Link
                   href={`/runs/${encodeURIComponent(run.id)}`}
-                  className="inline-flex min-h-10 items-center justify-center rounded-lg bg-brand px-4 text-sm font-semibold text-slate-950 transition hover:brightness-110"
+                  className="inline-flex min-h-10 items-center justify-center rounded-lg bg-brand px-4 text-sm font-semibold text-on-brand transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >
-                  Open run
+                  {t("openRun")}
                 </Link>
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={() => void replay(run.id)}
                   disabled={replayingId === run.id}
+                  loading={replayingId === run.id}
                 >
-                  {replayingId === run.id ? "Replaying…" : "Replay"}
+                  {replayingId === run.id ? t("replaying") : t("replay")}
                 </Button>
               </div>
             </Card>
@@ -281,10 +322,13 @@ export default function HistoryPage() {
 }
 
 function RunStatusBadge({ status }: { status: RunStatus }) {
-  if (status === "done") return <Badge tone="verified">Done</Badge>;
-  if (status === "failed") return <Badge tone="failure">Failed</Badge>;
-  if (status === "grading") return <Badge tone="warning">Grading</Badge>;
-  return <Badge tone="brand">{status}</Badge>;
+  const { t } = useLanguage();
+  if (status === "done") return <Badge tone="verified">{t("stageDone")}</Badge>;
+  if (status === "failed")
+    return <Badge tone="failure">{t("runFailed")}</Badge>;
+  if (status === "grading")
+    return <Badge tone="warning">{t("stageGrading")}</Badge>;
+  return <Badge tone="brand">{t(statusTranslation[status])}</Badge>;
 }
 
 function EmptyState({
@@ -294,7 +338,7 @@ function EmptyState({
 }: {
   title: string;
   description: string;
-  action?: React.ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <Card className="mx-auto flex min-h-64 max-w-2xl flex-col items-center justify-center gap-3 border-dashed text-center">

@@ -16,10 +16,7 @@ export interface PollingState<T> {
   isLoading: boolean;
 }
 
-/**
- * Poll an async reader immediately, then at a fixed interval.
- * Failed requests retry with exponential backoff up to maxBackoffMs.
- */
+/** Poll an async reader with a bounded exponential retry backoff. */
 export function usePolling<T>(
   reader: () => Promise<T>,
   {
@@ -59,11 +56,10 @@ export function usePolling<T>(
         setError(
           cause instanceof Error ? cause : new Error("Polling request failed."),
         );
-        const delayMs = Math.min(
-          intervalMs * 2 ** consecutiveErrors,
-          maxBackoffMs,
+        timer = window.setTimeout(
+          () => void poll(),
+          Math.min(intervalMs * 2 ** consecutiveErrors, maxBackoffMs),
         );
-        timer = window.setTimeout(() => void poll(), delayMs);
       }
     };
 
@@ -74,9 +70,5 @@ export function usePolling<T>(
     };
   }, [enabled, intervalMs, maxBackoffMs, reader, refreshKey, stopWhen]);
 
-  return {
-    data,
-    error,
-    isLoading: data === null && error === null,
-  };
+  return { data, error, isLoading: data === null && error === null };
 }
