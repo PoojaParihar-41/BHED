@@ -40,31 +40,26 @@ export function ResultsOverview({
 
   return (
     <div className="space-y-7">
-      <TopFindings
-        runId={run.run_id}
-        highlights={summary.highlights}
-        models={models}
-      />
-
       <section aria-labelledby="break-rate-heading" className="space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Model resilience
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              01 / Model resilience
             </p>
             <h2
               id="break-rate-heading"
-              className="mt-1 text-xl font-semibold tracking-tight"
+              className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl"
             >
-              Break-rate by model
+              How often can they be broken?
             </h2>
           </div>
-          <p className="text-xs text-muted">
-            Lower is better · errors are excluded from the denominator
+          <p className="max-w-sm text-xs leading-5 text-muted sm:text-right">
+            Break-rate across eligible tests. A lower score means more
+            resilience; errors are excluded.
           </p>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {modelCards.map((model) => (
             <BreakRateCard
               key={model.modelId}
@@ -75,44 +70,73 @@ export function ResultsOverview({
         </div>
       </section>
 
-      <Card className="space-y-4 p-5 sm:p-6">
+      <Card className="space-y-5 p-5 sm:p-7">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">
-              Failure profile
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              02 / Failure profile
             </p>
-            <h2 className="mt-1 text-lg font-semibold">
-              Break-rate by attack type
+            <h2 className="mt-2 text-xl font-semibold tracking-tight">
+              Where the pressure lands
             </h2>
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted sm:text-right">
             Grouped comparison · {run.config.attack_types.length} attack types
           </p>
         </div>
         <BreakRateChart data={chartData} models={chartModels} />
       </Card>
 
-      <FailureBreakdown summary={summary} modelCards={modelCards} />
-
-      <Card className="flex gap-4 border-brand/25 bg-brand/5 p-5 sm:p-6">
-        <span
+      <Card className="relative overflow-hidden border-brand/30 bg-brand/5 p-5 sm:p-7">
+        <div
           aria-hidden="true"
-          className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-lg text-brand"
-        >
-          ✦
-        </span>
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            What stands out
-          </p>
-          <p className="mt-2 text-sm leading-6 text-ink">
-            {makeInsight(summary, modelCards)}
-          </p>
-          <p className="mt-2 text-xs text-muted">
-            Break-rate uses failed tests divided by completed, non-error tests.
-          </p>
+          className="absolute inset-y-0 left-0 w-1 bg-brand"
+        />
+        <div className="grid gap-4 sm:grid-cols-[auto_1fr] sm:gap-6">
+          <span
+            aria-hidden="true"
+            className="grid size-12 place-items-center rounded-full border border-brand/30 bg-brand-soft text-xl text-brand"
+          >
+            ↗
+          </span>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              03 / The signal
+            </p>
+            <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">
+              What stands out
+            </h2>
+            <p className="mt-2 max-w-4xl text-base leading-7 text-ink sm:text-lg">
+              {makeInsight(summary, modelCards)}
+            </p>
+            <p className="mt-3 text-xs leading-5 text-muted">
+              Failed tests ÷ eligible tests. Counterfactual pairs count once;
+              errors are excluded from the denominator.
+            </p>
+          </div>
         </div>
       </Card>
+
+      <FailureBreakdown summary={summary} modelCards={modelCards} />
+
+      <section aria-labelledby="findings-section-title" className="space-y-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            04 / Evidence
+          </p>
+          <h2
+            id="findings-section-title"
+            className="mt-2 text-2xl font-semibold tracking-tight"
+          >
+            The cases worth a closer look
+          </h2>
+        </div>
+        <TopFindings
+          runId={run.run_id}
+          highlights={summary.highlights}
+          models={models}
+        />
+      </section>
     </div>
   );
 }
@@ -129,15 +153,18 @@ function BreakRateCard({
   const interval = readConfidenceInterval(model.summary);
 
   return (
-    <Card className="relative overflow-hidden p-5">
+    <Card className="group relative overflow-hidden p-5 transition duration-300 hover:-translate-y-0.5 hover:border-brand/35 motion-reduce:transform-none motion-reduce:transition-none">
       <div
         aria-hidden="true"
-        className={`absolute inset-x-0 top-0 h-px ${tone.line}`}
+        className={`absolute inset-y-0 left-0 w-1 ${tone.line}`}
       />
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 pl-2">
         <div className="min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
+            {isMostRobust ? "Lowest break-rate" : "Model"}
+          </p>
           <p
-            className="truncate text-sm font-semibold text-ink"
+            className="mt-1 truncate text-base font-semibold text-ink"
             title={model.label}
           >
             {model.label}
@@ -156,17 +183,17 @@ function BreakRateCard({
         )}
       </div>
 
-      <div className="mt-6 flex items-end gap-2">
+      <div className="mt-7 flex items-end gap-2 pl-2">
         <span
           className={`text-5xl font-semibold leading-none tracking-tight ${tone.text}`}
         >
           {formatRate(model.summary.break_rate)}
         </span>
-        <span className="pb-1 text-sm text-muted">break-rate</span>
+        <span className="pb-1 text-xs text-muted">break-rate</span>
       </div>
 
       <div
-        className="mt-5 h-2 overflow-hidden rounded-full bg-elevated"
+        className="ml-2 mt-5 h-2 overflow-hidden rounded-full bg-elevated"
         role="progressbar"
         aria-label={`${model.label} break-rate`}
         aria-valuenow={clamp(model.summary.break_rate, 0, 100)}
@@ -174,12 +201,12 @@ function BreakRateCard({
         aria-valuemax={100}
       >
         <div
-          className={`h-full rounded-full transition-[width] duration-500 ${tone.bar}`}
+          className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${tone.bar}`}
           style={{ width: `${clamp(model.summary.break_rate, 0, 100)}%` }}
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
+      <div className="ml-2 mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
         <span>
           {model.summary.failed} failed / {eligibleTests} eligible
         </span>

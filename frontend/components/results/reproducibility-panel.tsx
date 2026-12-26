@@ -232,12 +232,12 @@ export function ReproducibilityPanel({
 
   return (
     <div className="space-y-6">
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-6 p-5 sm:p-7">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Reproducible run
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            Proof / 01
           </p>
-          <h2 className="mt-1 text-xl font-semibold text-ink">
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
             Run configuration
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
@@ -245,7 +245,7 @@ export function ReproducibilityPanel({
           </p>
         </div>
 
-        <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <ConfigValue label="Run ID" value={run.run_id} mono />
           <ConfigValue label="Domain" value={titleCase(run.config.domain)} />
           <ConfigValue
@@ -277,7 +277,7 @@ export function ReproducibilityPanel({
           </div>
         </dl>
 
-        <div className="border-t border-line pt-4">
+        <div className="border-t border-line pt-5">
           <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
             Model versions
           </p>
@@ -285,7 +285,7 @@ export function ReproducibilityPanel({
             {modelLabels.map(({ modelId, label, version }) => (
               <li
                 key={modelId}
-                className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-line bg-elevated/60 px-3 py-2"
+                className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-line bg-elevated/60 px-3 py-3"
               >
                 <span className="truncate text-sm font-semibold text-ink">
                   {label}
@@ -299,13 +299,13 @@ export function ReproducibilityPanel({
         </div>
       </Card>
 
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-6 p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Hash-chain audit
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              Proof / 02
             </p>
-            <h2 className="mt-1 text-xl font-semibold text-ink">
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
               Integrity check
             </h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
@@ -338,14 +338,14 @@ export function ReproducibilityPanel({
           )}
         </div>
 
-        <div className="rounded-xl border border-line bg-canvas/50 p-4">
+        <div className="rounded-card border border-line bg-canvas/70 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
                 Server head hash
               </p>
               <p
-                className="mt-2 break-all font-mono text-sm text-ink"
+                className="mt-3 break-all font-mono text-xs leading-6 text-ink sm:text-sm"
                 aria-live="polite"
               >
                 {integrity?.head_hash ??
@@ -384,7 +384,7 @@ export function ReproducibilityPanel({
               <>
                 <span
                   aria-hidden="true"
-                  className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent"
+                  className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
                 />
                 Checking chain…
               </>
@@ -464,7 +464,7 @@ export function ReproducibilityPanel({
           <div
             onDragOver={(event) => event.preventDefault()}
             onDrop={handleDrop}
-            className="rounded-xl border border-dashed border-brand/50 bg-brand/5 p-5 text-center transition-colors hover:bg-brand/10"
+            className="rounded-card border border-dashed border-brand/50 bg-brand/5 p-5 text-center transition-colors focus-within:ring-2 focus-within:ring-brand hover:bg-brand/10 motion-reduce:transition-none sm:p-7"
           >
             <p className="text-sm font-medium text-ink">
               Drop a <code className="font-mono">.json</code> export to compare
@@ -526,12 +526,12 @@ export function ReproducibilityPanel({
         </section>
       </Card>
 
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-5 p-5 sm:p-7">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Portable proof
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            Proof / 03
           </p>
-          <h2 className="mt-1 text-xl font-semibold text-ink">
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
             Download or replay
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
@@ -566,13 +566,13 @@ export function ReproducibilityPanel({
         </div>
       </Card>
 
-      <Card className="space-y-4 p-5 sm:p-6">
+      <Card className="space-y-5 p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Reproduce locally
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              Proof / 04
             </p>
-            <h2 className="mt-1 text-xl font-semibold text-ink">
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
               How to reproduce
             </h2>
           </div>
@@ -584,7 +584,7 @@ export function ReproducibilityPanel({
             Copy commands
           </Button>
         </div>
-        <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl border border-line bg-canvas p-4 font-mono text-xs leading-6 text-ink">
+        <pre className="overflow-x-auto whitespace-pre-wrap rounded-card border border-line bg-canvas p-4 font-mono text-xs leading-6 text-ink sm:p-5">
           <code>{commands}</code>
         </pre>
         <p className="text-xs leading-5 text-muted">
@@ -615,7 +615,7 @@ function ConfigValue({
   mono?: boolean;
 }) {
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 rounded-xl border border-line/70 bg-canvas/40 p-3.5">
       <dt className="text-[11px] font-medium uppercase tracking-wider text-muted">
         {label}
       </dt>

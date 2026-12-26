@@ -23,6 +23,7 @@ export function PatchBreakRateChart({
   beforeRate,
   afterRate,
 }: PatchBreakRateChartProps) {
+  const improved = afterRate <= beforeRate;
   const chartMax = Math.max(
     10,
     Math.ceil(Math.max(beforeRate, afterRate) / 10) * 10 + 5,
@@ -42,11 +43,12 @@ export function PatchBreakRateChart({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={data}
-          margin={{ top: 24, right: 24, bottom: 8, left: -14 }}
+          margin={{ top: 24, right: 18, bottom: 8, left: -14 }}
           barCategoryGap="42%"
         >
           <CartesianGrid
-            stroke="rgba(146, 161, 186, 0.16)"
+            stroke="var(--color-line)"
+            strokeOpacity={0.7}
             strokeDasharray="3 5"
             vertical={false}
           />
@@ -54,25 +56,27 @@ export function PatchBreakRateChart({
             dataKey="stage"
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#92a1ba", fontSize: 12 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 12 }}
           />
           <YAxis
             domain={[0, chartMax]}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#92a1ba", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             tickFormatter={(value: number) => `${value}%`}
             width={48}
           />
           <Tooltip
-            cursor={{ fill: "rgba(146, 161, 186, 0.08)" }}
+            cursor={{ fill: "var(--color-line)", fillOpacity: 0.28 }}
             contentStyle={{
-              background: "#10182b",
-              border: "1px solid #26334d",
+              background: "var(--color-surface)",
+              border: "1px solid var(--color-line)",
               borderRadius: 12,
-              color: "#edf3ff",
+              color: "var(--color-ink)",
               fontSize: 12,
+              fontFamily: "var(--font-inter), sans-serif",
             }}
+            labelStyle={{ color: "var(--color-muted)", fontWeight: 600 }}
             formatter={(value) => [
               `${Number(value).toFixed(1)}%`,
               "Break-rate",
@@ -91,14 +95,20 @@ export function PatchBreakRateChart({
               dataKey="breakRate"
               position="top"
               formatter={(value) => `${Number(value).toFixed(1)}%`}
-              fill="#edf3ff"
+              fill="var(--color-ink)"
               fontSize={12}
               fontWeight={700}
             />
             {data.map((point) => (
               <Cell
                 key={`${patchId}-${point.stage}`}
-                fill={point.stage === "Before" ? "#0072B2" : "#D55E00"}
+                fill={
+                  point.stage === "Before"
+                    ? "var(--color-brand)"
+                    : improved
+                      ? "var(--color-verified)"
+                      : "var(--color-failure)"
+                }
               />
             ))}
           </Bar>
