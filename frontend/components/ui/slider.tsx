@@ -30,7 +30,7 @@ export function Slider({
         id={inputId}
         type="range"
         value={value}
-        className={`h-2 w-full cursor-pointer accent-teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas ${className}`}
+        className={`h-2 w-full cursor-pointer accent-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas ${className}`}
         {...props}
       />
     </div>

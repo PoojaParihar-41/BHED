@@ -21,7 +21,7 @@ export function Select({
       </label>
       <select
         id={selectId}
-        className={`min-h-11 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20 ${className}`}
+        className={`min-h-11 w-full rounded-xl border border-line bg-surface px-4 text-sm text-ink shadow-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20 ${className}`}
         {...props}
       >
         {options.map((option) => (

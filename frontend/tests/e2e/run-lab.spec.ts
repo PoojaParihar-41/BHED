@@ -56,4 +56,18 @@ test("360px layout exposes mobile navigation and the Hindi toggle", async ({
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
+
+  for (const route of [
+    "/run-lab",
+    "/history",
+    "/settings",
+    "/about",
+    "/runs/run_demo_001",
+  ]) {
+    await page.goto(route);
+    await expect(page.locator("main")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(360);
+  }
 });

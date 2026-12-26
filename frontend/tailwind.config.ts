@@ -25,9 +25,12 @@ const config: Config = {
         failure: "rgb(var(--color-failure-rgb) / <alpha-value>)",
         warning: "rgb(var(--color-warning-rgb) / <alpha-value>)",
       },
+      textColor: {
+        brand: "rgb(var(--color-brand-text-rgb) / <alpha-value>)",
+      },
       fontFamily: {
         sans: [
-          "var(--font-inter)",
+          "var(--font-display)",
           "Noto Sans Devanagari",
           "Nirmala UI",
           "ui-sans-serif",
@@ -36,10 +39,10 @@ const config: Config = {
         ],
       },
       borderRadius: {
-        card: "1rem",
+        card: "1.125rem",
       },
       boxShadow: {
-        glow: "0 0 0 1px rgb(45 212 191 / 12%), 0 12px 40px rgb(2 6 23 / 30%)",
+        glow: "0 16px 38px rgb(35 27 17 / 8%), 0 2px 8px rgb(35 27 17 / 4%)",
       },
     },
   },
