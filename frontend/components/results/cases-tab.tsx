@@ -199,13 +199,15 @@ export function CasesTab({ runId, models }: CasesTabProps) {
 
   return (
     <div className="space-y-5">
-      <Card className="space-y-4 p-5">
+      <Card className="space-y-5 p-5 sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
               Case explorer
             </p>
-            <h2 className="mt-1 text-xl font-semibold">Adversarial cases</h2>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+              Adversarial cases
+            </h2>
           </div>
           <Button variant="ghost" size="sm" onClick={clearFilters}>
             Clear filters
@@ -324,7 +326,7 @@ export function CasesTab({ runId, models }: CasesTabProps) {
               <caption className="sr-only">
                 Cases for this run. Activate a row to open its proof preview.
               </caption>
-              <thead className="bg-elevated/60">
+              <thead className="sticky top-0 z-10 border-b border-line bg-surface">
                 <tr>
                   <SortHeader
                     label="Case"
@@ -359,7 +361,7 @@ export function CasesTab({ runId, models }: CasesTabProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {sortedItems.map((item) => {
+                {sortedItems.map((item, itemIndex) => {
                   const results = visibleResults(
                     item,
                     modelFilter,
@@ -377,7 +379,9 @@ export function CasesTab({ runId, models }: CasesTabProps) {
                           setSelectedCase(item);
                         }
                       }}
-                      className="cursor-pointer outline-none transition hover:bg-elevated/50 focus-visible:bg-elevated/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
+                      className={`cursor-pointer outline-none transition-colors hover:bg-elevated/60 focus-visible:bg-elevated/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand motion-reduce:transition-none ${
+                        itemIndex % 2 === 1 ? "bg-canvas/30" : ""
+                      }`}
                     >
                       <td className="whitespace-nowrap px-4 py-4 align-top font-mono text-xs text-brand">
                         {item.case_id}

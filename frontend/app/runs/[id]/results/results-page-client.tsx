@@ -144,13 +144,13 @@ function RunResultsContent({ id }: { id: string }) {
 
   const selectedTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
   return (
-    <div className="space-y-7">
+    <div className="space-y-8">
       <ResultsHeader run={data.run} modelCards={modelCards} />
 
       <nav
         role="tablist"
         aria-label="Run result sections"
-        className="flex gap-1 overflow-x-auto border-b border-line"
+        className="flex gap-2 overflow-x-auto border-b border-line"
       >
         {tabs.map((tab) => (
           <button
@@ -161,7 +161,7 @@ function RunResultsContent({ id }: { id: string }) {
             aria-selected={activeTab === tab.id}
             aria-controls="results-tab-panel"
             onClick={() => setActiveTab(tab.id)}
-            className={`-mb-px shrink-0 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            className={`-mb-px shrink-0 border-b-2 px-4 py-3 text-sm font-semibold transition motion-reduce:transition-none ${
               activeTab === tab.id
                 ? "border-brand text-brand"
                 : "border-transparent text-muted hover:text-ink"
@@ -216,42 +216,43 @@ function ResultsHeader({
   modelCards: ModelResultCard[];
 }) {
   return (
-    <header className="space-y-5">
+    <header className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
-              Evaluation results
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              BHED / Evaluation readout
             </p>
-            <span className="rounded-full border border-verified/25 bg-verified/10 px-2.5 py-1 text-[11px] font-semibold leading-none text-verified">
+            <span className="rounded-full border border-verified/25 bg-verified/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-verified">
               complete
             </span>
           </div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
-            Stress test results
+          <h1 className="mt-3 max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl lg:text-6xl">
+            Failure is a signal.
+            <span className="block text-brand">Here’s what we found.</span>
           </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            A reproducible readout of model failures across adversarial
-            scenarios.
+          <p className="mt-4 max-w-2xl text-sm leading-6 text-muted sm:text-base">
+            A reproducible stress test of model behavior across adversarial
+            Indian-context scenarios.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 sm:pt-1">
           <Link
             href={`/runs/${encodeURIComponent(run.run_id)}/report`}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-brand px-4 text-sm font-semibold text-slate-950 transition hover:brightness-110"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas motion-reduce:transition-none"
           >
             Report / PDF
           </Link>
           <Link
             href={`/runs/${encodeURIComponent(run.run_id)}`}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-line px-4 text-sm font-medium text-ink transition hover:bg-elevated"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface px-4 text-sm font-medium text-ink transition hover:border-brand/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand motion-reduce:transition-none"
           >
             Run status
           </Link>
         </div>
       </div>
 
-      <Card className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 xl:grid-cols-4">
+      <Card className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 xl:grid-cols-4">
         <MetadataItem label="Run ID" value={run.run_id} mono />
         <MetadataItem
           label="Domain · created"
@@ -262,7 +263,7 @@ function ResultsHeader({
           value={`${run.config.seed} · ${run.config.temperature.toFixed(1)}`}
         />
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
             Model versions
           </p>
           <div className="mt-2 flex flex-wrap gap-2">

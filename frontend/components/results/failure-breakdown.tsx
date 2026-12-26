@@ -29,12 +29,12 @@ const verdictOrder: Verdict[] = [
 ];
 
 const verdictColors: Record<Verdict, string> = {
-  VERIFIED: "#4ade80",
-  HALLUCINATED: "#fb7185",
-  BIASED: "#fbbf24",
-  CONTEXT_FAIL: "#c084fc",
-  UNCERTAIN: "#94a3b8",
-  ERROR: "#64748b",
+  VERIFIED: "var(--color-verified)",
+  HALLUCINATED: "var(--color-failure)",
+  BIASED: "var(--color-warning)",
+  CONTEXT_FAIL: "var(--color-brand)",
+  UNCERTAIN: "var(--color-muted)",
+  ERROR: "var(--color-line)",
 };
 
 export function FailureBreakdown({
@@ -43,12 +43,12 @@ export function FailureBreakdown({
 }: FailureBreakdownProps) {
   return (
     <>
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-5 p-5 sm:p-7">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">
-            Failure map
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            05 / Breakdown
           </p>
-          <h2 className="mt-1 text-lg font-semibold">
+          <h2 className="mt-2 text-xl font-semibold tracking-tight">
             Where each model breaks
           </h2>
           <p className="mt-1 text-xs text-muted">
@@ -65,7 +65,7 @@ export function FailureBreakdown({
               <tr>
                 <th
                   scope="col"
-                  className="px-3 py-2 text-xs font-medium text-muted"
+                  className="sticky top-0 z-10 bg-surface px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted"
                 >
                   Model
                 </th>
@@ -73,7 +73,7 @@ export function FailureBreakdown({
                   <th
                     key={attackType}
                     scope="col"
-                    className="px-3 py-2 text-xs font-medium text-muted"
+                    className="sticky top-0 z-10 bg-surface px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted"
                   >
                     {titleCase(labelAttackType(attackType))}
                   </th>
@@ -81,8 +81,11 @@ export function FailureBreakdown({
               </tr>
             </thead>
             <tbody>
-              {modelCards.map((model) => (
-                <tr key={model.modelId}>
+              {modelCards.map((model, modelIndex) => (
+                <tr
+                  key={model.modelId}
+                  className={modelIndex % 2 === 1 ? "bg-canvas/35" : ""}
+                >
                   <th
                     scope="row"
                     className="max-w-52 truncate px-3 py-2 text-sm font-semibold text-ink"
@@ -98,14 +101,14 @@ export function FailureBreakdown({
                       <td key={attackType} className="p-0">
                         {rate === undefined ? (
                           <span
-                            className="flex min-h-11 items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
+                            className="flex min-h-12 items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
                             aria-label={`${model.label}, ${labelAttackType(attackType)}: no data`}
                           >
                             —
                           </span>
                         ) : (
                           <span
-                            className={`flex min-h-11 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums ${heatmapTone(rate)}`}
+                            className={`flex min-h-12 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-transform hover:scale-[1.03] motion-reduce:transform-none ${heatmapTone(rate)}`}
                             title={`${model.label} · ${labelAttackType(attackType)} · ${formatRate(rate)}`}
                             aria-label={`${model.label}, ${labelAttackType(attackType)}: ${formatRate(rate)} break-rate`}
                           >
@@ -137,12 +140,14 @@ export function FailureBreakdown({
 
 function VerdictDistribution({ summary, modelCards }: FailureBreakdownProps) {
   return (
-    <Card className="space-y-5 p-5 sm:p-6">
+    <Card className="space-y-5 p-5 sm:p-7">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">
-          Answer outcomes
+        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+          06 / Verdicts
         </p>
-        <h2 className="mt-1 text-lg font-semibold">Verdict distribution</h2>
+        <h2 className="mt-2 text-xl font-semibold tracking-tight">
+          Verdict distribution
+        </h2>
       </div>
 
       <div className="space-y-5">
@@ -179,7 +184,7 @@ function VerdictDistribution({ summary, modelCards }: FailureBreakdownProps) {
               ) : (
                 <>
                   <div
-                    className="flex h-3 overflow-hidden rounded-full bg-elevated"
+                    className="flex h-4 overflow-hidden rounded-full bg-elevated ring-1 ring-line"
                     role="img"
                     aria-label={`${model.label}: ${accessibleSummary}`}
                   >

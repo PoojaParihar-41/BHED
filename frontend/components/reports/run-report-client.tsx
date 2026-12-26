@@ -11,6 +11,7 @@ import {
   formatRate,
   labelAttackType,
   makeChartData,
+  makeInsight,
   makeModelCards,
   titleCase,
   type ModelResultCard,
@@ -153,14 +154,15 @@ function ReportDocument({ data }: { data: ReportData }) {
   );
 
   return (
-    <article className="print-report mx-auto max-w-5xl space-y-8">
-      <header className="flex flex-col gap-5 border-b border-line pb-6 sm:flex-row sm:items-start sm:justify-between">
+    <article className="print-report mx-auto max-w-5xl space-y-9">
+      <header className="flex flex-col gap-6 border-b border-line pb-7 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <Badge tone="brand">BHED · Evaluation report</Badge>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-            Model stress-test report
+          <Badge tone="brand">BHED / Evaluation report</Badge>
+          <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">
+            Failure is a signal.
+            <span className="block text-brand">Here’s the readout.</span>
           </h1>
-          <p className="mt-2 text-sm text-muted">
+          <p className="mt-4 text-sm leading-6 text-muted">
             Run {data.run.run_id} · {titleCase(data.run.config.domain)} · Seed{" "}
             {data.run.config.seed} · Temperature{" "}
             {data.run.config.temperature.toFixed(1)}
@@ -170,19 +172,22 @@ function ReportDocument({ data }: { data: ReportData }) {
           <Button onClick={() => window.print()}>Save as PDF / Print</Button>
           <Link
             href={`/runs/${encodeURIComponent(data.run.run_id)}/results`}
-            className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface"
+            className="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink transition hover:bg-elevated motion-reduce:transition-none"
           >
             Results
           </Link>
         </div>
       </header>
 
-      <section aria-labelledby="report-headlines" className="space-y-4">
+      <section aria-labelledby="report-headlines" className="space-y-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Headline numbers
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            01 / Headline numbers
           </p>
-          <h2 id="report-headlines" className="mt-1 text-xl font-semibold">
+          <h2
+            id="report-headlines"
+            className="mt-2 text-2xl font-semibold tracking-tight"
+          >
             {eligible.toLocaleString()} eligible model evaluations
           </h2>
         </div>
@@ -214,11 +219,11 @@ function ReportDocument({ data }: { data: ReportData }) {
 
       <section className="space-y-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Comparative analysis
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            02 / Comparative analysis
           </p>
-          <h2 className="mt-1 text-xl font-semibold">
-            Break-rate by attack type
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+            Where the pressure lands
           </h2>
           <p className="mt-1 text-xs text-muted">
             Lower is better · ERROR and UNCERTAIN verdicts are excluded.
@@ -226,6 +231,14 @@ function ReportDocument({ data }: { data: ReportData }) {
         </div>
         <Card className="report-chart p-4 sm:p-6">
           <BreakRateChart data={chartData} models={chartModels} />
+        </Card>
+        <Card className="border-brand/30 bg-brand/5 p-5 sm:p-6">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+            The signal
+          </p>
+          <p className="mt-2 text-base leading-7 text-ink">
+            {makeInsight(data.summary, modelCards)}
+          </p>
         </Card>
         <div className="grid gap-3 sm:grid-cols-2">
           {rankedModels.map((model, index) => (
@@ -250,10 +263,12 @@ function ReportDocument({ data }: { data: ReportData }) {
 
       <section className="space-y-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Evidence
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            03 / Evidence
           </p>
-          <h2 className="mt-1 text-xl font-semibold">Top 3 findings</h2>
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+            Top 3 findings
+          </h2>
         </div>
         {data.findings.length > 0 ? (
           <ol className="space-y-3">
@@ -291,10 +306,10 @@ function ReportDocument({ data }: { data: ReportData }) {
 
       <section className="space-y-4 border-t border-line pt-6">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Methodology
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            04 / Method
           </p>
-          <h2 className="mt-1 text-xl font-semibold">
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
             How to read this report
           </h2>
         </div>

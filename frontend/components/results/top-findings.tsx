@@ -97,7 +97,7 @@ export function TopFindings({ runId, highlights, models }: TopFindingsProps) {
     <>
       <Card
         aria-labelledby="top-findings-heading"
-        className="overflow-hidden border-brand/25 bg-gradient-to-br from-brand/10 via-surface to-surface p-5 sm:p-6"
+        className="overflow-hidden border-brand/25 bg-gradient-to-br from-brand/10 via-surface to-surface p-5 sm:p-7"
       >
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -106,10 +106,13 @@ export function TopFindings({ runId, highlights, models }: TopFindingsProps) {
             </p>
             <h2
               id="top-findings-heading"
-              className="mt-1 text-xl font-semibold tracking-tight text-ink"
+              className="mt-2 text-xl font-semibold tracking-tight text-ink"
             >
               Top Findings
             </h2>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Highest-signal cases selected from the completed run.
+            </p>
           </div>
           {findings.length > 1 && (
             <div className="flex items-center gap-2">
@@ -142,7 +145,7 @@ export function TopFindings({ runId, highlights, models }: TopFindingsProps) {
 
         {loading ? (
           <div
-            className="mt-5 space-y-3"
+            className="mt-6 space-y-3"
             aria-busy="true"
             aria-label="Loading top findings"
           >
@@ -156,7 +159,7 @@ export function TopFindings({ runId, highlights, models }: TopFindingsProps) {
         ) : activeFinding ? (
           <div
             key={activeFinding.case_id}
-            className="mt-5 grid gap-4 border-t border-line/80 pt-5 md:grid-cols-[1fr_auto]"
+            className="mt-6 grid gap-5 border-t border-line/80 pt-5 md:grid-cols-[minmax(0,1fr)_auto]"
             aria-live="polite"
           >
             <div className="min-w-0">
@@ -169,17 +172,17 @@ export function TopFindings({ runId, highlights, models }: TopFindingsProps) {
                   <Badge tone="warning">Counterfactual pair</Badge>
                 )}
               </div>
-              <p className="mt-3 font-mono text-xs text-muted">
+              <p className="mt-4 font-mono text-[11px] text-muted">
                 {activeFinding.case_id}
               </p>
               <p
                 lang={contentLanguage(activeFinding.language)}
                 dir="auto"
-                className="mt-2 line-clamp-3 text-sm leading-6 text-ink"
+                className="mt-3 line-clamp-3 text-base leading-7 text-ink"
               >
                 {activeFinding.prompt}
               </p>
-              <p className="mt-3 text-xs leading-5 text-muted">
+              <p className="mt-4 border-l-2 border-brand/50 pl-3 text-xs leading-5 text-muted">
                 {activeFinding.expected_behavior}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">

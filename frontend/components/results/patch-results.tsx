@@ -17,12 +17,12 @@ export function PatchResults({ patch, modelLabel, onCopy }: PatchResultsProps) {
 
   return (
     <div className="space-y-6">
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-6 p-5 sm:p-7">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Guardrail generated
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            Guardrail lab / 03
           </p>
-          <h3 className="mt-1 text-xl font-semibold text-ink">
+          <h3 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
             Instructions applied to {modelLabel}
           </h3>
           <p className="mt-1 text-sm leading-6 text-muted">
@@ -41,14 +41,14 @@ export function PatchResults({ patch, modelLabel, onCopy }: PatchResultsProps) {
         />
       </Card>
 
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-6 p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Measured effect
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              Guardrail lab / 04
             </p>
-            <h3 className="mt-1 text-xl font-semibold text-ink">
-              Before vs. after
+            <h3 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+              Did the guardrail hold?
             </h3>
             <p className="mt-1 text-sm text-muted">
               Same selected model, failed cases re-run with the generated
@@ -76,7 +76,7 @@ export function PatchResults({ patch, modelLabel, onCopy }: PatchResultsProps) {
             </p>
           </div>
         </div>
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(220px,0.6fr)] lg:items-center">
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(240px,0.5fr)] lg:items-center">
           <PatchBreakRateChart
             patchId={patch.patch_id}
             beforeRate={patch.before.break_rate}
@@ -97,7 +97,7 @@ export function PatchResults({ patch, modelLabel, onCopy }: PatchResultsProps) {
             />
           </div>
         </div>
-        <p className="rounded-xl bg-canvas/70 px-4 py-3 text-sm text-ink">
+        <p className="rounded-card border border-line bg-canvas/70 px-4 py-4 text-sm leading-6 text-ink sm:px-5">
           <strong className="font-semibold text-verified">
             {fixedFailureCount(patch)} of {patch.before.failed} baseline
             failures fixed
@@ -111,14 +111,14 @@ export function PatchResults({ patch, modelLabel, onCopy }: PatchResultsProps) {
 
       <RegressionPanel patch={patch} />
 
-      <section aria-labelledby="patch-case-flips-heading" className="space-y-4">
+      <section aria-labelledby="patch-case-flips-heading" className="space-y-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Case-level evidence
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            Guardrail lab / 05
           </p>
           <h3
             id="patch-case-flips-heading"
-            className="mt-1 text-xl font-semibold text-ink"
+            className="mt-2 text-2xl font-semibold tracking-tight text-ink"
           >
             Before and after responses
           </h3>

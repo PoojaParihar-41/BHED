@@ -9,13 +9,13 @@ import type { RunDetail } from "@/lib/types";
 export function ResultsLoadingState() {
   return (
     <div
-      className="space-y-7"
+      className="space-y-8"
       aria-busy="true"
       aria-label="Loading run results"
     >
       <header className="space-y-4">
-        <Skeleton className="h-3 w-36" />
-        <Skeleton className="h-10 w-72 max-w-full" />
+        <Skeleton className="h-3 w-40" />
+        <Skeleton className="h-14 w-80 max-w-full" />
         <Skeleton className="h-4 w-full max-w-xl" />
       </header>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -93,7 +93,7 @@ export function NotFinishedState({ run }: { run: RunDetail }) {
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-full bg-brand transition-[width] duration-500"
+            className="h-full rounded-full bg-brand transition-[width] duration-500 motion-reduce:transition-none"
             style={{ width: `${progress}%` }}
           />
         </div>
