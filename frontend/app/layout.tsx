@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Manrope } from "next/font/google";
 import "./globals.css";
 import { LanguageProvider } from "@/components/i18n/language-provider";
 import { ResponsiveNav } from "@/components/layout/responsive-nav";
@@ -7,10 +7,10 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { ThemeSync } from "@/components/layout/theme-sync";
 import { ToastProvider } from "@/components/ui/toast-provider";
 
-const inter = Inter({
+const manrope = Manrope({
   subsets: ["latin"],
   display: "swap",
-  variable: "--font-inter",
+  variable: "--font-display",
 });
 
 export const metadata: Metadata = {
@@ -25,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en" className={manrope.variable}>
       <body className="flex min-h-screen flex-col">
         <LanguageProvider>
           <ToastProvider>

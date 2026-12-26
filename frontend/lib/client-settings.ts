@@ -12,7 +12,7 @@ export const SETTINGS_CHANGED_EVENT = "bhed:settings-changed";
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   apiBaseUrl: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000",
   useMock: process.env.NEXT_PUBLIC_USE_MOCK !== "false",
-  theme: "system",
+  theme: "light",
 };
 
 function isThemePreference(value: unknown): value is ThemePreference {

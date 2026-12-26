@@ -18,8 +18,8 @@ const variants = {
 };
 
 const sizes = {
-  sm: "min-h-9 gap-2 rounded-lg px-3 text-xs",
-  md: "min-h-11 gap-2.5 rounded-xl px-4 text-sm",
+  sm: "min-h-9 gap-2 rounded-full px-4 text-xs",
+  md: "min-h-11 gap-2.5 rounded-full px-5 text-sm",
 };
 
 export function Button({
