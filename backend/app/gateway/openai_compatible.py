@@ -21,6 +21,7 @@ class OpenAICompatibleProvider(Provider):
         timeout_seconds: float = 30.0,
         client: httpx.AsyncClient | None = None,
         extra_headers: dict[str, str] | None = None,
+        seed_parameter: str = "seed",
     ) -> None:
         self.provider_name = provider_name
         self.base_url = base_url.rstrip("/")
@@ -29,6 +30,7 @@ class OpenAICompatibleProvider(Provider):
         self._client = client
         self._owns_client = client is None
         self.extra_headers = extra_headers or {}
+        self.seed_parameter = seed_parameter
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -101,9 +103,9 @@ class OpenAICompatibleProvider(Provider):
             "model": model_id,
             "messages": [message.model_dump() for message in messages],
             "temperature": temperature,
-            "seed": seed,
             "max_tokens": max_tokens,
         }
+        payload[self.seed_parameter] = seed
         body = await self._post_json(
             f"{self.base_url}/chat/completions",
             payload,
@@ -195,20 +197,39 @@ class OpenRouterProvider(OpenAICompatibleProvider):
             **kwargs,
         )
 
+    async def chat(
+        self,
+        model_id: str,
+        messages: list[ChatMessage],
+        temperature: float,
+        seed: int,
+        max_tokens: int,
+    ) -> ChatResponse:
+        """Block paid OpenRouter model IDs even if called outside the registry."""
 
-class CerebrasProvider(OpenAICompatibleProvider):
-    """Cerebras API adapter."""
-
-    def __init__(self, api_key: str | None, **kwargs: Any) -> None:
-        super().__init__(
-            "cerebras", "https://api.cerebras.ai/v1", api_key, **kwargs
+        if not model_id.endswith(":free"):
+            raise ProviderError(
+                self.provider_name,
+                "paid_model_blocked",
+                "BHED only permits OpenRouter model IDs ending in :free.",
+            )
+        return await super().chat(
+            model_id,
+            messages,
+            temperature,
+            seed,
+            max_tokens,
         )
 
 
 class MistralProvider(OpenAICompatibleProvider):
-    """Mistral API adapter."""
+    """Mistral Experiment API adapter using its ``random_seed`` field."""
 
     def __init__(self, api_key: str | None, **kwargs: Any) -> None:
         super().__init__(
-            "mistral", "https://api.mistral.ai/v1", api_key, **kwargs
+            "mistral",
+            "https://api.mistral.ai/v1",
+            api_key,
+            seed_parameter="random_seed",
+            **kwargs,
         )

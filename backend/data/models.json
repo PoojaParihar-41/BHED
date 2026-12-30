@@ -1,0 +1,42 @@
+[
+  {
+    "model_id": "groq/llama-3.3-70b-versatile",
+    "provider": "groq",
+    "upstream_model_id": "llama-3.3-70b-versatile",
+    "label": "Groq Llama 3.3 70B",
+    "is_target": true,
+    "rpm_limit": 8
+  },
+  {
+    "model_id": "gemini-2.5-flash",
+    "provider": "gemini",
+    "upstream_model_id": "gemini-2.5-flash",
+    "label": "Google Gemini 2.5 Flash",
+    "is_target": true,
+    "rpm_limit": 5
+  },
+  {
+    "model_id": "groq/gpt-oss-120b",
+    "provider": "groq",
+    "upstream_model_id": "openai/gpt-oss-120b",
+    "label": "Groq GPT-OSS 120B",
+    "is_target": true,
+    "rpm_limit": 8
+  },
+  {
+    "model_id": "mistral/mistral-small-latest",
+    "provider": "mistral",
+    "upstream_model_id": "mistral-small-latest",
+    "label": "Mistral Small (Experiment)",
+    "is_target": false,
+    "rpm_limit": 3
+  },
+  {
+    "model_id": "openrouter/prime-intellect-intellect-4-free",
+    "provider": "openrouter",
+    "upstream_model_id": "prime-intellect/intellect-4:free",
+    "label": "OpenRouter Prime Intellect 4 (free)",
+    "is_target": false,
+    "rpm_limit": 3
+  }
+]

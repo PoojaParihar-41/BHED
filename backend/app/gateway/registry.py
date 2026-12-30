@@ -1,8 +1,10 @@
 """Typed, environment-overridable registry for selectable provider models."""
 
+import json
+import logging
 from collections.abc import Iterator
 from functools import lru_cache
-import logging
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
@@ -10,58 +12,17 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
 from ..core.config import Settings, get_settings
 from ..core.schemas import ModelInfo
 
-ProviderName = Literal["groq", "gemini", "openrouter", "cerebras", "mistral"]
+ProviderName = Literal["groq", "gemini", "openrouter", "mistral"]
 logger = logging.getLogger(__name__)
 PROVIDER_KEY_NAMES = {
     "groq": "GROQ_API_KEY",
     "gemini": "GOOGLE_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
-    "cerebras": "CEREBRAS_API_KEY",
     "mistral": "MISTRAL_API_KEY",
 }
-
-DEFAULT_MODELS: list[dict[str, str | bool | int]] = [
-    {
-        "model_id": "groq/llama-3.3-70b-versatile",
-        "provider": "groq",
-        "upstream_model_id": "llama-3.3-70b-versatile",
-        "label": "Groq Llama 3.3 70B",
-        "is_target": True,
-        "rpm_limit": 30,
-    },
-    {
-        "model_id": "gemini-2.0-flash",
-        "provider": "gemini",
-        "upstream_model_id": "gemini-2.0-flash",
-        "label": "Google Gemini 2.0 Flash",
-        "is_target": True,
-        "rpm_limit": 15,
-    },
-    {
-        "model_id": "openrouter/qwen3-14b-free",
-        "provider": "openrouter",
-        "upstream_model_id": "qwen/qwen3-14b:free",
-        "label": "OpenRouter Qwen 3 14B (free)",
-        "is_target": False,
-        "rpm_limit": 20,
-    },
-    {
-        "model_id": "cerebras/llama-3.3-70b",
-        "provider": "cerebras",
-        "upstream_model_id": "llama-3.3-70b",
-        "label": "Cerebras Llama 3.3 70B",
-        "is_target": False,
-        "rpm_limit": 30,
-    },
-    {
-        "model_id": "mistral/mistral-small-latest",
-        "provider": "mistral",
-        "upstream_model_id": "mistral-small-latest",
-        "label": "Mistral Small",
-        "is_target": False,
-        "rpm_limit": 5,
-    },
-]
+DEFAULT_REGISTRY_PATH = (
+    Path(__file__).resolve().parents[3] / "backend" / "data" / "models.json"
+)
 
 
 class ModelDefinition(BaseModel):
@@ -106,8 +67,22 @@ class ModelRegistry:
         self.mock_llm = mock_llm
         keys = provider_keys or {}
         self._unavailable: dict[str, str] = {}
-        if not mock_llm:
-            for model in models:
+        for model in models:
+            if model.provider == "openrouter" and not model.upstream_model_id.endswith(
+                ":free"
+            ):
+                reason = "OpenRouter model ID must end in :free"
+                self._unavailable[model.model_id] = reason
+                logger.warning(
+                    "openrouter_paid_model_disabled",
+                    extra={
+                        "event": "model_unavailable",
+                        "model_id": model.model_id,
+                        "provider": model.provider,
+                        "reason": reason,
+                    },
+                )
+            if not mock_llm and model.model_id not in self._unavailable:
                 key_name = PROVIDER_KEY_NAMES[model.provider]
                 if not keys.get(model.provider):
                     reason = f"missing {key_name}"
@@ -127,16 +102,15 @@ class ModelRegistry:
         """Load JSON model overrides or the checked-in free-tier defaults."""
 
         if settings.model_registry_json:
-            models = TypeAdapter(list[ModelDefinition]).validate_json(
-                settings.model_registry_json
-            )
+            raw_models = json.loads(settings.model_registry_json)
         else:
-            models = TypeAdapter(list[ModelDefinition]).validate_python(DEFAULT_MODELS)
+            with DEFAULT_REGISTRY_PATH.open(encoding="utf-8") as source:
+                raw_models = json.load(source)
+        models = TypeAdapter(list[ModelDefinition]).validate_python(raw_models)
         provider_keys = {
             "groq": settings.groq_api_key,
             "gemini": settings.google_api_key,
             "openrouter": settings.openrouter_api_key,
-            "cerebras": settings.cerebras_api_key,
             "mistral": settings.mistral_api_key,
         }
         return cls(models, mock_llm=settings.mock_llm, provider_keys=provider_keys)
@@ -167,6 +141,20 @@ class ModelRegistry:
         """Return the safe reason a registered model is hidden/unselectable."""
 
         return self._unavailable.get(model_id)
+
+    def fallback_model(self, model_id: str) -> ModelDefinition | None:
+        """Select the next available model from a different provider."""
+
+        primary = self.get(model_id)
+        return next(
+            (
+                model
+                for model in self._models.values()
+                if model.provider != primary.provider
+                and self.is_available(model.model_id)
+            ),
+            None,
+        )
 
     @property
     def unavailable_models(self) -> dict[str, str]:

@@ -5,7 +5,6 @@ from .factory import build_gateway, get_provider_gateway
 from .gemini import GeminiProvider
 from .mock import MockProvider
 from .openai_compatible import (
-    CerebrasProvider,
     GroqProvider,
     MistralProvider,
     OpenAICompatibleProvider,
@@ -16,7 +15,6 @@ from .registry import ModelDefinition, ModelRegistry, get_model_registry
 from .service import ProviderGateway
 
 __all__ = [
-    "CerebrasProvider",
     "ChatMessage",
     "ChatResponse",
     "GeminiProvider",

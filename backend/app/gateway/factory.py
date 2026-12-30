@@ -5,10 +5,9 @@ from functools import lru_cache
 from ..core.config import Settings, get_settings
 from .gemini import GeminiProvider
 from .openai_compatible import (
-    CerebrasProvider,
     GroqProvider,
-    MistralProvider,
     OpenRouterProvider,
+    MistralProvider,
 )
 from .registry import ModelRegistry
 from .service import ProviderGateway
@@ -29,9 +28,6 @@ def build_gateway(settings: Settings, registry: ModelRegistry) -> ProviderGatewa
             ),
             "openrouter": OpenRouterProvider(
                 settings.openrouter_api_key, timeout_seconds=timeout
-            ),
-            "cerebras": CerebrasProvider(
-                settings.cerebras_api_key, timeout_seconds=timeout
             ),
             "mistral": MistralProvider(
                 settings.mistral_api_key, timeout_seconds=timeout
