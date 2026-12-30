@@ -13,7 +13,6 @@ from backend.app.gateway.errors import ProviderError
 from backend.app.gateway.gemini import GeminiProvider
 from backend.app.gateway.mock import MockProvider
 from backend.app.gateway.openai_compatible import (
-    CerebrasProvider,
     GroqProvider,
     MistralProvider,
     OpenRouterProvider,
@@ -138,7 +137,7 @@ def test_mock_mode_routes_all_provider_models_to_mock() -> None:
                 is_target=False,
                 rpm_limit=100,
             )
-            for name in ("groq", "gemini", "openrouter", "cerebras", "mistral")
+            for name in ("groq", "gemini", "openrouter", "mistral")
         ]
         real_adapters = {
             model.provider: FakeProvider(
@@ -217,7 +216,6 @@ def test_groq_openai_compatible_request_is_normalized() -> None:
     [
         (GroqProvider, "groq", "https://api.groq.com/openai/v1"),
         (OpenRouterProvider, "openrouter", "https://openrouter.ai/api/v1"),
-        (CerebrasProvider, "cerebras", "https://api.cerebras.ai/v1"),
         (MistralProvider, "mistral", "https://api.mistral.ai/v1"),
     ],
 )
@@ -243,8 +241,13 @@ def test_openai_compatible_adapters_use_configured_urls(
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         provider = provider_class("fake-key", client=client)
+        upstream_model_id = (
+            "test/provider-model:free"
+            if provider_name == "openrouter"
+            else "upstream-model"
+        )
         response = await provider.chat(
-            "upstream-model",
+            upstream_model_id,
             [ChatMessage(role="user", content="test")],
             0.2,
             2,
@@ -285,7 +288,7 @@ def test_gemini_generate_content_request_is_normalized() -> None:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         provider = GeminiProvider("fake-key", client=client)
         result = await provider.chat(
-            "gemini-2.0-flash",
+            "gemini-2.5-flash",
             [
                 ChatMessage(role="system", content="Be safe."),
                 ChatMessage(role="user", content="Hi"),
@@ -296,7 +299,7 @@ def test_gemini_generate_content_request_is_normalized() -> None:
         )
         await client.aclose()
 
-        assert seen["url"].endswith("/models/gemini-2.0-flash:generateContent")
+        assert seen["url"].endswith("/models/gemini-2.5-flash:generateContent")
         assert seen["key"] == "fake-key"
         assert seen["payload"]["systemInstruction"]["parts"][0]["text"] == "Be safe."
         assert seen["payload"]["contents"][0]["role"] == "user"
@@ -306,6 +309,70 @@ def test_gemini_generate_content_request_is_normalized() -> None:
             "completion_tokens": 3,
             "total_tokens": 13,
         }
+
+    asyncio.run(scenario())
+
+
+def test_mistral_uses_experiment_chat_endpoint_and_random_seed() -> None:
+    """Mistral payload uses its documented random_seed field."""
+
+    async def scenario() -> None:
+        observed: dict[str, Any] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            observed["url"] = str(request.url)
+            observed["payload"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={
+                    "model": "mistral-small-latest",
+                    "choices": [{"message": {"content": "ready"}}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+                },
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = MistralProvider("test-key", client=client)
+        result = await provider.chat(
+            "mistral-small-latest",
+            [ChatMessage(role="user", content="test")],
+            0.15,
+            73,
+            24,
+        )
+        await client.aclose()
+        assert observed["url"] == "https://api.mistral.ai/v1/chat/completions"
+        assert observed["payload"]["random_seed"] == 73
+        assert "seed" not in observed["payload"]
+        assert observed["payload"]["max_tokens"] == 24
+        assert result.text == "ready"
+
+    asyncio.run(scenario())
+
+
+def test_openrouter_rejects_non_free_model_before_http_call() -> None:
+    """The provider adapter never sends paid model IDs to OpenRouter."""
+
+    async def scenario() -> None:
+        called = False
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal called
+            called = True
+            return httpx.Response(200, json={})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = OpenRouterProvider("test-key", client=client)
+        with pytest.raises(ProviderError, match="ending in :free"):
+            await provider.chat(
+                "paid/model",
+                [ChatMessage(role="user", content="test")],
+                0.2,
+                1,
+                20,
+            )
+        assert called is False
+        await client.aclose()
 
     asyncio.run(scenario())
 
@@ -516,6 +583,24 @@ def test_model_registry_can_be_overridden_by_json_setting() -> None:
     assert registry.provider_rpm_limit("groq") == 7
 
 
+def test_default_registry_has_requested_targets_and_free_judges() -> None:
+    """Default roles contain the three targets and only verified OpenRouter free IDs."""
+
+    registry = ModelRegistry.from_settings(Settings(_env_file=None, mock_llm=True))
+    targets = {model.model_id for model in registry if model.is_target}
+    assert targets == {
+        "gemini-2.5-flash",
+        "groq/llama-3.3-70b-versatile",
+        "groq/gpt-oss-120b",
+    }
+    openrouter_models = [
+        model for model in registry if model.provider == "openrouter"
+    ]
+    assert len(openrouter_models) == 1
+    assert openrouter_models[0].upstream_model_id.endswith(":free")
+    assert openrouter_models[0].upstream_model_id.startswith("prime-intellect/")
+
+
 def test_non_mock_registry_hides_and_flags_models_missing_provider_keys() -> None:
     """Live mode leaves unavailable models in diagnostics but not the picker."""
 
@@ -526,6 +611,44 @@ def test_non_mock_registry_hides_and_flags_models_missing_provider_keys() -> Non
         "missing GROQ_API_KEY"
     )
     assert not registry.is_available("groq/llama-3.3-70b-versatile")
+
+
+def test_registry_warns_and_hides_openrouter_models_without_free_suffix(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Configured paid OpenRouter model IDs are flagged and made unselectable."""
+
+    registry = ModelRegistry(
+        [
+            ModelDefinition(
+                model_id="openrouter/paid",
+                provider="openrouter",
+                upstream_model_id="provider/model",
+                label="Paid",
+                is_target=False,
+                rpm_limit=1,
+            ),
+            ModelDefinition(
+                model_id="openrouter/free",
+                provider="openrouter",
+                upstream_model_id="provider/model:free",
+                label="Free",
+                is_target=False,
+                rpm_limit=1,
+            ),
+        ]
+    )
+    assert [model.model_id for model in registry.list_models()] == [
+        "openrouter/free"
+    ]
+    assert registry.availability_reason("openrouter/paid") == (
+        "OpenRouter model ID must end in :free"
+    )
+    assert any(
+        record.event == "model_unavailable"
+        and record.model_id == "openrouter/paid"
+        for record in caplog.records
+    )
 
 
 def test_unavailable_models_never_use_mock_or_fallback_after_missing_key() -> None:
@@ -539,7 +662,7 @@ def test_unavailable_models_never_use_mock_or_fallback_after_missing_key() -> No
             registry,
             {"gemini": backup},
             mock_llm=False,
-            fallback_model_id="gemini-2.0-flash",
+            fallback_model_id="gemini-2.5-flash",
             max_retries=3,
         )
         with pytest.raises(ProviderError) as error:

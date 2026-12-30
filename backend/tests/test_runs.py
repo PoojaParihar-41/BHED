@@ -18,7 +18,7 @@ from backend.app.storage.exports import serialize_csv_export
 from backend.app.storage.repository import SQLiteRepository
 
 MOCK_MODEL_ID = "groq/llama-3.3-70b-versatile"
-SECOND_MOCK_MODEL_ID = "gemini-2.0-flash"
+SECOND_MOCK_MODEL_ID = "gemini-2.5-flash"
 VERIFY_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_log.py"
 
 

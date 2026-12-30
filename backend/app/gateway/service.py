@@ -69,18 +69,13 @@ class ProviderGateway:
                 model, normalized_messages, temperature, seed, max_tokens
             )
         except ProviderError as exc:
-            fallback_id = self.fallback_model_id
-            if (
-                exc.code != "rate_limited"
-                or self.max_retries < 1
-                or not fallback_id
-                or fallback_id == model_id
-            ):
+            if exc.code != "rate_limited" or self.max_retries < 1:
                 raise
-            fallback_model = self._resolve_model(fallback_id)
+            fallback_model = self._configured_fallback(model)
             if (
-                fallback_model.provider == model.provider
-                or not self.registry.is_available(fallback_id)
+                fallback_model is None
+                or fallback_model.provider == model.provider
+                or not self.registry.is_available(fallback_model.model_id)
             ):
                 raise
             logger.warning(
@@ -95,6 +90,17 @@ class ProviderGateway:
             return await self._call_model(
                 fallback_model, normalized_messages, temperature, seed, max_tokens
             )
+
+    def _configured_fallback(self, primary: ModelDefinition) -> ModelDefinition | None:
+        """Use the configured backup, or the next available different provider."""
+
+        if self.fallback_model_id:
+            try:
+                fallback = self.registry.get(self.fallback_model_id)
+            except KeyError:
+                return None
+            return fallback if fallback.model_id != primary.model_id else None
+        return self.registry.fallback_model(primary.model_id)
 
     async def aclose(self) -> None:
         """Close all configured adapters and the mock provider."""
@@ -128,7 +134,11 @@ class ProviderGateway:
     def _get_controls(self, model: ModelDefinition) -> ProviderControls:
         if model.provider not in self._controls:
             self._controls[model.provider] = ProviderControls(
-                requests_per_minute=self.registry.provider_rpm_limit(model.provider),
+                requests_per_minute=(
+                    1_000_000
+                    if self.mock_llm
+                    else self.registry.provider_rpm_limit(model.provider)
+                ),
                 max_concurrency=min(
                     self.max_concurrency, self.provider_max_concurrency
                 ),
