@@ -19,7 +19,7 @@ from backend.app.core.schemas import (
     RunStatus,
     Verdict,
 )
-from backend.app.patcher.config import PatcherConfig
+from backend.app.patcher.config import PatcherConfig, load_patcher_config
 from backend.app.patcher.metrics import compute_patch_metrics
 from backend.app.patcher.prompts import cluster_failures
 from backend.app.patcher.routes import router
@@ -209,7 +209,7 @@ class FakePatchRuntime:
 
 def _config() -> PatcherConfig:
     return PatcherConfig(
-        attacker_model_id="gemini-2.0-flash",
+        attacker_model_id=load_patcher_config().attacker_model_id,
         max_tokens=256,
         regression_sample_size=1,
         max_cluster_examples=3,

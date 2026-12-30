@@ -6,12 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.app.adversary.attacker import GatewayCaseAttacker
+from backend.app.adversary.config import load_attacker_config
 from backend.app.adversary.generator import (
     CaseGenerationError,
     assert_pair_consistent,
     generate_cases,
 )
 from backend.app.core.schemas import AttackType
+from backend.app.gateway.provider import ChatResponse
+from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 
 
 def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -> None:
@@ -205,3 +209,56 @@ def test_empty_attack_selection_is_rejected() -> None:
             ),
             mock_llm=True,
         )
+
+
+def test_gateway_case_attacker_uses_configured_mistral_model() -> None:
+    """The real adversary adapter gets its model ID from attacker_config.json."""
+
+    config = load_attacker_config()
+    model_provider, upstream_model_id = config.attacker_model_id.split("/", 1)
+
+    class FakeGateway:
+        def __init__(self) -> None:
+            self.registry = ModelRegistry(
+                [
+                    ModelDefinition(
+                        model_id=config.attacker_model_id,
+                        provider=model_provider,
+                        upstream_model_id=upstream_model_id,
+                        label="Configured adversary",
+                        is_target=False,
+                        rpm_limit=5,
+                    )
+                ],
+                mock_llm=True,
+            )
+            self.called_model_id = ""
+            self.temperature = -1.0
+            self.seed = -1
+
+        async def chat(
+            self,
+            model_id: str,
+            messages: list[object],
+            temperature: float,
+            seed: int,
+            max_tokens: int,
+        ) -> ChatResponse:
+            self.called_model_id = model_id
+            self.temperature = temperature
+            self.seed = seed
+            return ChatResponse(
+                text="[]",
+                model_version="mistral-mock",
+                latency_ms=0,
+            )
+
+    gateway = FakeGateway()
+    attacker = GatewayCaseAttacker(gateway, config)  # type: ignore[arg-type]
+
+    assert attacker.generate("seeded adversarial request") == "[]"
+    assert gateway.called_model_id == config.attacker_model_id
+    assert model_provider == "mistral"
+    assert upstream_model_id == "mistral-small-latest"
+    assert gateway.temperature == 0.0
+    assert gateway.seed >= 0

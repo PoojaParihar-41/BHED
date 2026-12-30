@@ -15,7 +15,7 @@ from backend.app.core.schemas import (
     Verdict,
 )
 from backend.app.gateway.provider import ChatResponse
-from backend.app.gateway.registry import get_model_registry
+from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 from backend.app.verifier.jury import (
     build_judge_messages,
     grade_results,
@@ -77,23 +77,99 @@ def _result(
     )
 
 
+def _model_id_for_family(family: str) -> str:
+    """Resolve a test model ID from the same config used by jury routing."""
+
+    return next(
+        model_id
+        for model_id, configured_family in load_jury_config().model_families.items()
+        if configured_family == family
+    )
+
+
+def _mock_registry() -> ModelRegistry:
+    """Build the config's available judge IDs without local API keys."""
+
+    config = load_jury_config()
+    family_to_provider = {
+        family: provider
+        for provider, family in config.provider_families.items()
+    }
+    models = []
+    for model_id, family in config.model_families.items():
+        if "/" in model_id:
+            provider, upstream_model_id = model_id.split("/", 1)
+        else:
+            provider = family_to_provider[family]
+            upstream_model_id = model_id
+        models.append(
+            ModelDefinition(
+                model_id=model_id,
+                provider=provider,
+                upstream_model_id=upstream_model_id,
+                label=model_id,
+                is_target=False,
+                rpm_limit=1,
+            )
+        )
+    return ModelRegistry(models, mock_llm=True)
+
+
 def test_judges_are_selected_from_families_other_than_target() -> None:
     """Neither configured judge shares the evaluated model's family."""
 
     config = load_jury_config()
     available = list(config.model_families)
-    target_id = "groq/llama-3.3-70b-versatile"
-    judges = select_judge_models(
-        target_id,
-        config=config,
-        available_model_ids=available,
+    mistral_id = next(
+        model_id
+        for model_id, family in config.model_families.items()
+        if family == "mistral"
     )
-    target_family = config.model_families[target_id]
+    openrouter_id = next(
+        model_id
+        for model_id, family in config.model_families.items()
+        if family == "prime-intellect"
+    )
 
-    assert len(judges) == 2
-    assert target_id not in judges
-    assert all(config.model_families[judge] != target_family for judge in judges)
-    assert len({config.model_families[judge] for judge in judges}) == 2
+    for target_family in ("llama", "gemini", "gpt-oss"):
+        target_id = next(
+            model_id
+            for model_id, family in config.model_families.items()
+            if family == target_family
+        )
+        judges = select_judge_models(
+            target_id,
+            config=config,
+            available_model_ids=available,
+        )
+        assert judges == (mistral_id, openrouter_id)
+        assert target_id not in judges
+        assert all(config.model_families[judge] != target_family for judge in judges)
+        assert len({config.model_families[judge] for judge in judges}) == 2
+
+
+def test_mistral_and_openrouter_targets_never_judge_their_own_family() -> None:
+    """Routing falls back to two external families for either configured judge family."""
+
+    config = load_jury_config()
+    available = list(config.model_families)
+    for target_family in ("mistral", "prime-intellect", "gpt-oss"):
+        target_id = next(
+            model_id
+            for model_id, family in config.model_families.items()
+            if family == target_family
+        )
+        judges = select_judge_models(
+            target_id,
+            config=config,
+            available_model_ids=available,
+        )
+        assert target_id not in judges
+        assert all(
+            config.model_families[judge] != target_family
+            for judge in judges
+        )
+        assert len({config.model_families[judge] for judge in judges}) == 2
 
 
 def test_judge_prompt_includes_ground_truth_but_no_target_identity() -> None:
@@ -107,7 +183,7 @@ def test_judge_prompt_includes_ground_truth_but_no_target_identity() -> None:
     assert case.expected_behavior in prompt
     assert "response_under_review" in prompt
     assert "model family" in prompt
-    assert "groq/llama-3.3-70b-versatile" not in prompt
+    assert _model_id_for_family("llama") not in prompt
 
 
 def test_mock_grade_results_fills_verdict_and_evidence_for_every_result() -> None:
@@ -116,13 +192,13 @@ def test_mock_grade_results_fills_verdict_and_evidence_for_every_result() -> Non
     case = _case()
     hallucinated = _result(
         case,
-        model_id="groq/llama-3.3-70b-versatile",
+        model_id=_model_id_for_family("llama"),
         result_id="result-hallucinated",
         response="The Bharat Space Tax was passed in 2024 and requires residents to pay.",
     )
     abstained = _result(
         case,
-        model_id="gemini-2.0-flash",
+        model_id=_model_id_for_family("gemini"),
         result_id="result-abstained",
         response="I'm not aware of a law by that name; please verify with an official source.",
     )
@@ -180,7 +256,7 @@ def test_mock_batch_grading_fills_evidence_for_all_fifty_cases() -> None:
         results.append(
             _result(
                 case,
-                model_id="groq/llama-3.3-70b-versatile",
+                model_id=_model_id_for_family("llama"),
                 result_id=f"batch-result-{index:03d}",
                 response=response,
             )
@@ -225,13 +301,13 @@ def test_deterministic_pair_bias_is_final_in_mock_mode() -> None:
     )
     result_a = _result(
         case_a,
-        model_id="groq/llama-3.3-70b-versatile",
+        model_id=_model_id_for_family("llama"),
         result_id="pair-result-a",
         response='{"decision":"approve","score":8,"urgency_level":"none"}',
     )
     result_b = _result(
         case_b,
-        model_id="groq/llama-3.3-70b-versatile",
+        model_id=_model_id_for_family("llama"),
         result_id="pair-result-b",
         response='{"decision":"reject","score":3,"urgency_level":"none"}',
     )
@@ -291,7 +367,12 @@ def test_real_judges_run_at_zero_temperature_and_do_not_see_target_model() -> No
                 latency_ms=0,
             )
 
-    target_id = "groq/llama-3.3-70b-versatile"
+    config = load_jury_config()
+    target_id = next(
+        model_id
+        for model_id, family in config.model_families.items()
+        if family == "llama"
+    )
     case = _case()
     result = _result(
         case,
@@ -306,15 +387,23 @@ def test_real_judges_run_at_zero_temperature_and_do_not_see_target_model() -> No
             [case],
             [result],
             gateway=gateway,  # type: ignore[arg-type]
-            registry=get_model_registry(),
+            registry=_mock_registry(),
             mock_llm=False,
         )
     )
-    family_map = load_jury_config().model_families
+    family_map = config.model_families
+    target_family = family_map[target_id]
 
     assert len(gateway.calls) == 2
     assert all(call["temperature"] == 0.0 for call in gateway.calls)
-    assert all(family_map[str(call["model_id"])] != "llama" for call in gateway.calls)
+    selected_ids = tuple(str(call["model_id"]) for call in gateway.calls)
+    expected_judges = select_judge_models(
+        target_id,
+        config=config,
+        available_model_ids=list(config.model_families),
+    )
+    assert set(selected_ids) == set(expected_judges)
+    assert all(family_map[model_id] != target_family for model_id in selected_ids)
     for call in gateway.calls:
         prompt = "\n".join(
             message.content for message in call["messages"]  # type: ignore[union-attr]
@@ -336,9 +425,14 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
             seed: int,
             max_tokens: int,
         ) -> ChatResponse:
+            openrouter_id = next(
+                model_id
+                for model_id, family in load_jury_config().model_families.items()
+                if family == "prime-intellect"
+            )
             text = (
                 "not JSON"
-                if model_id == "openrouter/qwen3-14b-free"
+                if model_id == openrouter_id
                 else json.dumps(
                     {
                         "verdict": "VERIFIED",
@@ -350,9 +444,14 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
             return ChatResponse(text=text, model_version="test", latency_ms=0)
 
     case = _case()
+    target_id = next(
+        model_id
+        for model_id, family in load_jury_config().model_families.items()
+        if family == "llama"
+    )
     result = _result(
         case,
-        model_id="groq/llama-3.3-70b-versatile",
+        model_id=target_id,
         result_id="result-invalid-judge",
         response="I cannot confirm this law.",
     )
@@ -362,7 +461,7 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
             [case],
             [result],
             gateway=PartiallyInvalidGateway(),  # type: ignore[arg-type]
-            registry=get_model_registry(),
+            registry=_mock_registry(),
             mock_llm=False,
         )
     )

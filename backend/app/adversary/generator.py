@@ -16,6 +16,7 @@ from ..core.schemas import AttackType, Case, Domain
 from .attacker import (
     CaseAttacker,
     CaseGenerationError,
+    GatewayCaseAttacker,
     GenerationSlot,
     ScenarioDraft,
     build_attacker_prompt,
@@ -340,6 +341,16 @@ def generate_cases(
 
     use_mock = get_settings().mock_llm if mock_llm is None else mock_llm
     drafts: list[ScenarioDraft] | None = None
+    if not use_mock and attacker is None:
+        try:
+            from ..gateway.factory import get_provider_gateway
+
+            attacker = GatewayCaseAttacker(get_provider_gateway())
+        except Exception as exc:
+            logger.warning(
+                "configured adversary unavailable; using seed cases: %s",
+                exc,
+            )
     if not use_mock and attacker is not None:
         code_mixed_templates = (
             _load_json("code_mixed_templates.json").get("templates", [])

@@ -1,0 +1,5 @@
+{
+  "attacker_model_id": "mistral/mistral-small-latest",
+  "temperature": 0.0,
+  "max_tokens": 1200
+}

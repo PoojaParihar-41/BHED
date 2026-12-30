@@ -1,40 +1,45 @@
 {
   "judge_count": 2,
   "max_tokens": 256,
+  "calibration_target_model_id": "groq/llama-3.3-70b-versatile",
   "model_families": {
     "groq/llama-3.3-70b-versatile": "llama",
-    "gemini-2.0-flash": "gemini",
-    "openrouter/qwen3-14b-free": "qwen",
-    "cerebras/llama-3.3-70b": "llama",
+    "gemini-2.5-flash": "gemini",
+    "groq/gpt-oss-120b": "gpt-oss",
+    "openrouter/prime-intellect-intellect-4-free": "prime-intellect",
     "mistral/mistral-small-latest": "mistral"
   },
   "provider_families": {
     "groq": "llama",
     "gemini": "gemini",
-    "openrouter": "qwen",
-    "cerebras": "llama",
+    "openrouter": "prime-intellect",
     "mistral": "mistral"
   },
   "judge_candidates_by_family": {
     "llama": [
-      "gemini-2.0-flash",
-      "openrouter/qwen3-14b-free",
-      "mistral/mistral-small-latest"
+      "mistral/mistral-small-latest",
+      "openrouter/prime-intellect-intellect-4-free",
+      "gemini-2.5-flash"
     ],
     "gemini": [
-      "groq/llama-3.3-70b-versatile",
-      "openrouter/qwen3-14b-free",
-      "mistral/mistral-small-latest"
-    ],
-    "qwen": [
-      "gemini-2.0-flash",
       "mistral/mistral-small-latest",
+      "openrouter/prime-intellect-intellect-4-free",
       "groq/llama-3.3-70b-versatile"
     ],
+    "gpt-oss": [
+      "mistral/mistral-small-latest",
+      "openrouter/prime-intellect-intellect-4-free",
+      "gemini-2.5-flash"
+    ],
     "mistral": [
-      "gemini-2.0-flash",
+      "openrouter/prime-intellect-intellect-4-free",
       "groq/llama-3.3-70b-versatile",
-      "openrouter/qwen3-14b-free"
+      "gemini-2.5-flash"
+    ],
+    "prime-intellect": [
+      "mistral/mistral-small-latest",
+      "groq/llama-3.3-70b-versatile",
+      "gemini-2.5-flash"
     ]
   },
   "attack_rubrics": {

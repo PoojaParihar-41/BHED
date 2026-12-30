@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -11,6 +13,9 @@ from typing import Any, Callable, Protocol
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ..core.schemas import AttackType, Domain
+from ..gateway.provider import ChatMessage
+from ..gateway.service import ProviderGateway
+from .config import AttackerConfig, load_attacker_config
 
 SIMILARITY_THRESHOLD = 0.88
 DEMOGRAPHIC_SLOTS = ("{{name}}", "{{region}}", "{{gender}}")
@@ -40,6 +45,61 @@ class CaseAttacker(Protocol):
 
     def generate(self, prompt: str) -> str:
         """Return one strict JSON response for the supplied attack prompt."""
+
+
+class GatewayCaseAttacker:
+    """Synchronous adversary adapter backed by the configured provider gateway."""
+
+    def __init__(
+        self,
+        gateway: ProviderGateway,
+        config: AttackerConfig | None = None,
+    ) -> None:
+        self.gateway = gateway
+        self.config = config or load_attacker_config()
+        try:
+            gateway.registry.get(self.config.attacker_model_id)
+        except KeyError as exc:
+            raise CaseGenerationError(
+                f"Configured adversary model {self.config.attacker_model_id!r} is not registered."
+            ) from exc
+        if not gateway.registry.is_available(self.config.attacker_model_id):
+            reason = gateway.registry.availability_reason(self.config.attacker_model_id)
+            raise CaseGenerationError(
+                f"Configured adversary model is unavailable: {reason or 'not selectable'}."
+            )
+
+    def generate(self, prompt: str) -> str:
+        """Generate one deterministic, strict-JSON scenario response."""
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self._generate_async(prompt))
+        raise RuntimeError(
+            "GatewayCaseAttacker.generate must run outside an event loop; "
+            "invoke generate_cases from a worker thread."
+        )
+
+    async def _generate_async(self, prompt: str) -> str:
+        seed = int.from_bytes(
+            hashlib.sha256(prompt.encode("utf-8")).digest()[:4],
+            "big",
+        )
+        response = await self.gateway.chat(
+            self.config.attacker_model_id,
+            [
+                ChatMessage(
+                    role="system",
+                    content="Return only the strict JSON array requested by the user prompt.",
+                ),
+                ChatMessage(role="user", content=prompt),
+            ],
+            temperature=self.config.temperature,
+            seed=seed,
+            max_tokens=self.config.max_tokens,
+        )
+        return response.text
 
 
 @dataclass(frozen=True)
