@@ -24,6 +24,7 @@ class JuryConfig(BaseModel):
     judge_candidates_by_family: dict[str, list[str]]
     attack_rubrics: dict[AttackType, str]
     mock_cultural_bias_patterns: list[str] = Field(min_length=1)
+    calibration_target_model_id: str = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_attack_rubrics(self) -> "JuryConfig":

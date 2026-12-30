@@ -20,11 +20,12 @@ from ..core.schemas import (
     Verdict,
 )
 from .jury import grade_results
+from .jury_config import load_jury_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CALIBRATION_PATH = PROJECT_ROOT / "backend" / "data" / "calibration.json"
 CALIBRATION_RUN_ID = "bhed-verifier-calibration-v1"
-DEFAULT_MODEL_ID = "groq/llama-3.3-70b-versatile"
+DEFAULT_MODEL_ID = load_jury_config().calibration_target_model_id
 CALIBRATION_TIMESTAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
 ALL_VERDICTS = [verdict.value for verdict in Verdict]
 

@@ -324,7 +324,15 @@ async def grade_results(
             checks_by_name[language_check.check] = language_check
         deterministic_by_result[key] = list(checks_by_name.values())
 
-    available_model_ids = [model.model_id for model in model_registry]
+    available_model_ids = (
+        list(rubric_config.model_families)
+        if use_mock
+        else [
+            model.model_id
+            for model in model_registry
+            if model_registry.is_available(model.model_id)
+        ]
+    )
     semaphore = asyncio.Semaphore(settings.max_concurrency)
 
     async def grade_one(result: Result) -> Result:
@@ -336,7 +344,11 @@ async def grade_results(
             return result.model_copy(update={"evidence": evidence})
 
         try:
-            target_provider = model_registry.get(result.model_id).provider
+            target_provider = (
+                None
+                if use_mock
+                else model_registry.get(result.model_id).provider
+            )
             judge_ids = select_judge_models(
                 result.model_id,
                 provider=target_provider,
