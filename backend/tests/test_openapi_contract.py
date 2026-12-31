@@ -96,6 +96,8 @@ EXPECTED_SCHEMA_FIELDS = {
         "overall",
         "by_attack_type",
         "by_verdict",
+        "tests_per_attack_type",
+        "error_reasons",
         "highlights",
     },
     "CasePage": {"items", "total"},

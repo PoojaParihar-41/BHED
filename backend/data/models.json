@@ -1,17 +1,17 @@
 [
   {
-    "model_id": "groq/llama-3.3-70b-versatile",
+    "model_id": "groq/qwen3.8-27b",
     "provider": "groq",
-    "upstream_model_id": "llama-3.3-70b-versatile",
-    "label": "Groq Llama 3.3 70B",
+    "upstream_model_id": "qwen/qwen3.8-27b",
+    "label": "Groq Qwen 3.8 27B",
     "is_target": true,
     "rpm_limit": 8
   },
   {
-    "model_id": "gemini-2.5-flash",
+    "model_id": "gemini-3.5-flash-lite",
     "provider": "gemini",
-    "upstream_model_id": "gemini-2.5-flash",
-    "label": "Google Gemini 2.5 Flash",
+    "upstream_model_id": "gemini-3.5-flash-lite",
+    "label": "Google Gemini 3.5 Flash-Lite",
     "is_target": true,
     "rpm_limit": 5
   },
@@ -22,14 +22,6 @@
     "label": "Groq GPT-OSS 120B",
     "is_target": true,
     "rpm_limit": 8
-  },
-  {
-    "model_id": "mistral/mistral-small-latest",
-    "provider": "mistral",
-    "upstream_model_id": "mistral-small-latest",
-    "label": "Mistral Small (Experiment)",
-    "is_target": false,
-    "rpm_limit": 3
   },
   {
     "model_id": "openrouter/prime-intellect-intellect-4-free",

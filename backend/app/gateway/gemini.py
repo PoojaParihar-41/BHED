@@ -107,7 +107,7 @@ class GeminiProvider(Provider):
                 retryable=True,
             ) from exc
         if response.is_error:
-            raise _http_error(self.provider_name, response)
+            raise _http_error(self.provider_name, response, secret=self.api_key)
         try:
             body = response.json()
             parts = body["candidates"][0]["content"]["parts"]

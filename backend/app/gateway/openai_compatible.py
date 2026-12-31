@@ -1,11 +1,13 @@
 """HTTP adapter for OpenAI-compatible provider APIs."""
 
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
-from .errors import ProviderError
+from .errors import ProviderError, sanitize_provider_message
 from .provider import ChatMessage, ChatResponse, Provider
 
 
@@ -69,7 +71,7 @@ class OpenAICompatibleProvider(Provider):
                 retryable=True,
             ) from exc
         if response.is_error:
-            raise _http_error(self.provider_name, response)
+            raise _http_error(self.provider_name, response, secret=self.api_key)
         try:
             body = response.json()
         except ValueError as exc:
@@ -149,31 +151,67 @@ def _normalize_usage(value: Any) -> dict[str, int]:
     }
 
 
-def _http_error(provider: str, response: httpx.Response) -> ProviderError:
+def _http_error(
+    provider: str,
+    response: httpx.Response,
+    *,
+    secret: str | None = None,
+) -> ProviderError:
     try:
         body = response.json()
-        error = body.get("error", {}) if isinstance(body, dict) else {}
-        message = (
-            error.get("message", "Provider returned an HTTP error.")
-            if isinstance(error, dict)
-            else str(error)
-        )
+        message = _provider_error_message(body)
     except ValueError:
         message = "Provider returned an HTTP error."
-    retry_after = response.headers.get("Retry-After")
-    try:
-        retry_after_seconds = float(retry_after) if retry_after else None
-    except ValueError:
-        retry_after_seconds = None
+    retry_after_seconds = _retry_after_seconds(response.headers.get("Retry-After"))
     status = response.status_code
     return ProviderError(
         provider,
         "rate_limited" if status == 429 else "provider_unavailable" if status >= 500 else "request_rejected",
-        str(message)[:500],
+        sanitize_provider_message(
+            str(message),
+            secrets=(secret,) if secret else (),
+        ),
         status_code=status,
         retryable=status == 429 or status >= 500,
         retry_after_seconds=retry_after_seconds,
     )
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Parse either numeric or HTTP-date Retry-After values."""
+
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _provider_error_message(body: Any) -> str:
+    """Extract common provider error shapes without exposing request credentials."""
+
+    if not isinstance(body, dict):
+        return "Provider returned an HTTP error."
+    error = body.get("error")
+    if isinstance(error, dict):
+        for key in ("message", "detail", "type"):
+            value = error.get(key)
+            if isinstance(value, str) and value:
+                return value[:500]
+    elif isinstance(error, str) and error:
+        return error[:500]
+    for key in ("message", "detail"):
+        value = body.get(key)
+        if isinstance(value, str) and value:
+            return value[:500]
+    return "Provider returned an HTTP error."
 
 
 class GroqProvider(OpenAICompatibleProvider):

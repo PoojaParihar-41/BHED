@@ -24,6 +24,7 @@ class ChatResponse(BaseModel):
     model_version: str
     latency_ms: NonNegativeInt
     usage: dict[str, NonNegativeInt] = Field(default_factory=dict)
+    model_id_used: str | None = None
 
 
 class Provider(ABC):

@@ -222,6 +222,41 @@ class SQLiteRepository:
             return None
         return _run_detail_from_row(row)
 
+    def list_incomplete_runs(self) -> list[RunDetail]:
+        """Return persisted runs that can be resumed after process interruption."""
+
+        resumable = (
+            RunStatus.queued.value,
+            RunStatus.generating.value,
+            RunStatus.running.value,
+            RunStatus.grading.value,
+        )
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM runs
+                WHERE status IN (?, ?, ?, ?)
+                ORDER BY created_at, id
+                """,
+                resumable,
+            ).fetchall()
+        return [_run_detail_from_row(row) for row in rows]
+
+    def load_results(self, run_id: str) -> list[Result]:
+        """Load stored result payloads in hash-chain order for resume/regrade."""
+
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT r.result_json
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                ORDER BY r.sequence
+                """,
+                (run_id,),
+            ).fetchall()
+        return [Result.model_validate_json(row["result_json"]) for row in rows]
+
     def get_summary_revision(
         self,
         run_id: str,
@@ -342,12 +377,12 @@ class SQLiteRepository:
             )
 
     def save_cases(self, run_id: str, cases: list[Case], model_ids: list[str]) -> None:
-        """Persist generated cases and set the total call count for the run."""
+        """Idempotently persist cases and reconcile progress from stored results."""
 
         with self._connection() as connection:
             connection.executemany(
                 """
-                INSERT INTO cases(
+                INSERT OR IGNORE INTO cases(
                     case_id, run_id, attack_type, domain, language, prompt,
                     pair_id, variant, demographic_json, expected_behavior, ground_truth
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -371,15 +406,37 @@ class SQLiteRepository:
                     for case in cases
                 ],
             )
+            case_count = connection.execute(
+                "SELECT COUNT(*) FROM cases WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()[0]
+            result_counts = connection.execute(
+                """
+                SELECT r.model_id, COUNT(*) AS result_count
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                GROUP BY r.model_id
+                """,
+                (run_id,),
+            ).fetchall()
+            per_model_counts = {
+                row["model_id"]: row["result_count"] for row in result_counts
+            }
+            per_model = {
+                model_id: per_model_counts.get(model_id, 0)
+                for model_id in model_ids
+            }
+            completed = sum(per_model.values())
             connection.execute(
                 """
                 UPDATE runs
-                SET progress_total = ?, progress_completed = 0, per_model_json = ?
+                SET progress_total = ?, progress_completed = ?, per_model_json = ?
                 WHERE id = ?
                 """,
                 (
-                    len(cases) * len(model_ids),
-                    json.dumps({model_id: 0 for model_id in model_ids}, sort_keys=True),
+                    case_count * len(model_ids),
+                    completed,
+                    json.dumps(per_model, sort_keys=True),
                     run_id,
                 ),
             )
@@ -391,9 +448,10 @@ class SQLiteRepository:
             connection.execute("BEGIN IMMEDIATE")
             run_row = connection.execute(
                 """
-                SELECT genesis_hash
-                FROM runs
-                WHERE id = (SELECT run_id FROM cases WHERE case_id = ?)
+                SELECT r.id, r.genesis_hash
+                FROM runs r
+                JOIN cases c ON c.run_id = r.id
+                WHERE c.case_id = ?
                 """,
                 (result.case_id,),
             ).fetchone()
@@ -429,6 +487,21 @@ class SQLiteRepository:
                     chained.model_dump_json(),
                 ),
             )
+            progress_row = connection.execute(
+                "SELECT per_model_json FROM runs WHERE id = ?",
+                (run_row["id"],),
+            ).fetchone()
+            if progress_row is not None:
+                per_model = json.loads(progress_row["per_model_json"])
+                per_model[chained.model_id] = per_model.get(chained.model_id, 0) + 1
+                connection.execute(
+                    """
+                    UPDATE runs
+                    SET progress_completed = progress_completed + 1, per_model_json = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(per_model, sort_keys=True), run_row["id"]),
+                )
         return chained
 
     def update_results(self, results: list[Result]) -> None:
