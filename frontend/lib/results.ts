@@ -44,6 +44,11 @@ export interface RunEligibility {
   allModelsIneligible: boolean;
 }
 
+export interface ErrorReasonCount {
+  reason: string;
+  count: number;
+}
+
 // Okabe-Ito-inspired hues remain distinguishable for common color-vision
 // deficiencies and do not rely on red/green alone.
 const chartColors = ["#56B4E9", "#E69F00", "#009E73", "#CC79A7", "#0072B2"];
@@ -72,7 +77,7 @@ export function makeModelCards(
         version:
           getEligibleTestCount(modelSummary) > 0 &&
           modelVersions[modelId] !== "provider-error"
-            ? modelVersions[modelId] ?? "version unavailable"
+            ? (modelVersions[modelId] ?? "version unavailable")
             : "version unavailable",
         color: chartColors[index % chartColors.length],
         summary: modelSummary,
@@ -99,7 +104,8 @@ export function makeChartData(
       const overall = summary.overall[model.modelId];
       point[model.modelId] =
         overall && getEligibleTestCount(overall) > 0
-          ? summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ?? 0
+          ? (summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ??
+            0)
           : null;
     }
     return point;
@@ -120,7 +126,10 @@ export function getRunEligibility(
       (total, model) => total + getEligibleTestCount(model.summary),
       0,
     ),
-    errors: modelCards.reduce((total, model) => total + model.summary.errors, 0),
+    errors: modelCards.reduce(
+      (total, model) => total + model.summary.errors,
+      0,
+    ),
     allModelsIneligible:
       modelCards.length > 0 &&
       modelCards.every((model) => getEligibleTestCount(model.summary) === 0),
@@ -174,6 +183,15 @@ export function makeInsight(
 export function readConfidenceInterval(
   summary: OverallModelSummary,
 ): ConfidenceInterval | null {
+  if (
+    typeof summary.ci_low === "number" &&
+    Number.isFinite(summary.ci_low) &&
+    typeof summary.ci_high === "number" &&
+    Number.isFinite(summary.ci_high)
+  ) {
+    return { lower: summary.ci_low, upper: summary.ci_high };
+  }
+
   const interval = (
     summary as OverallModelSummary & { confidence_interval?: unknown }
   ).confidence_interval;
@@ -181,18 +199,92 @@ export function readConfidenceInterval(
   if (Array.isArray(interval) && interval.length >= 2) {
     const lower = Number(interval[0]);
     const upper = Number(interval[1]);
-    return Number.isFinite(lower) && Number.isFinite(upper)
-      ? { lower, upper }
-      : null;
+    if (Number.isFinite(lower) && Number.isFinite(upper)) {
+      return { lower, upper };
+    }
   }
-  if (typeof interval !== "object" || interval === null) return null;
+  if (typeof interval === "object" && interval !== null) {
+    const record = interval as Record<string, unknown>;
+    const lower = Number(record.lower ?? record.low);
+    const upper = Number(record.upper ?? record.high);
+    if (Number.isFinite(lower) && Number.isFinite(upper)) {
+      return { lower, upper };
+    }
+  }
 
-  const record = interval as Record<string, unknown>;
-  const lower = Number(record.lower ?? record.low);
-  const upper = Number(record.upper ?? record.high);
-  return Number.isFinite(lower) && Number.isFinite(upper)
-    ? { lower, upper }
-    : null;
+  return wilsonInterval(summary.failed, getEligibleTestCount(summary));
+}
+
+export function wilsonInterval(
+  failed: number,
+  eligibleTests: number,
+): ConfidenceInterval | null {
+  if (
+    !Number.isFinite(failed) ||
+    !Number.isFinite(eligibleTests) ||
+    eligibleTests <= 0
+  ) {
+    return null;
+  }
+
+  const trials = Math.floor(eligibleTests);
+  if (trials <= 0) return null;
+  const successes = clamp(failed, 0, trials);
+  const proportion = successes / trials;
+  const zScore = 1.959963984540054;
+  const zSquared = zScore ** 2;
+  const scale = 1 + zSquared / trials;
+  const center = (proportion + zSquared / (2 * trials)) / scale;
+  const margin =
+    (zScore *
+      Math.sqrt(
+        (proportion * (1 - proportion)) / trials + zSquared / (4 * trials ** 2),
+      )) /
+    scale;
+
+  return {
+    lower: Math.round(Math.max(0, center - margin) * 10000) / 100,
+    upper: Math.round(Math.min(1, center + margin) * 10000) / 100,
+  };
+}
+
+export function getStatisticallyMostRobustModel(
+  modelCards: ModelResultCard[],
+): ModelResultCard | null {
+  const eligibleModels = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) > 0,
+  );
+  if (eligibleModels.length < 2) return null;
+
+  const [mostRobust, ...others] = [...eligibleModels].sort(
+    (first, second) => first.summary.break_rate - second.summary.break_rate,
+  );
+  if (!mostRobust) return null;
+  const robustInterval = readConfidenceInterval(mostRobust.summary);
+  if (!robustInterval) return null;
+
+  const separatedFromAllOthers = others.every((model) => {
+    const otherInterval = readConfidenceInterval(model.summary);
+    return otherInterval !== null && robustInterval.upper < otherInterval.lower;
+  });
+
+  return separatedFromAllOthers ? mostRobust : null;
+}
+
+export function isLowSampleSize(tests: number, minimumTests = 8): boolean {
+  return tests < minimumTests;
+}
+
+export function countErrorReasons(reasons: string[]): ErrorReasonCount[] {
+  const counts = new Map<string, number>();
+  for (const rawReason of reasons) {
+    const reason = rawReason.trim().replace(/\s+/g, " ") || "Unspecified error";
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return Array.from(counts, ([reason, count]) => ({ reason, count })).sort(
+    (first, second) =>
+      second.count - first.count || first.reason.localeCompare(second.reason),
+  );
 }
 
 export function getRateTone(rate: number): RateTone {

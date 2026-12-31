@@ -13,11 +13,18 @@ function isRecognizedRunId(id: string): boolean {
 
 export default async function RunResultsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const { id } = await params;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const mockMode = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
   if (mockMode && !isRecognizedRunId(id)) notFound();
-  return <RunResultsPageClient id={id} />;
+  return (
+    <RunResultsPageClient
+      id={id}
+      initialTab={typeof query.tab === "string" ? query.tab : undefined}
+    />
+  );
 }
