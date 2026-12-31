@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Model, RunSummary } from "./types";
 import {
+  formatBatchDistribution,
+  formatEligibleCases,
   getRateTone,
+  getModelProgress,
+  getModelTotals,
   getEligibleTestCount,
   getRunEligibility,
   getStatisticallyMostRobustModel,
@@ -53,6 +57,54 @@ const summary: RunSummary = {
 };
 
 describe("results view model", () => {
+  it("uses explicit model totals and falls back to the even split", () => {
+    expect(getModelTotals(40, ["a", "b", "c"])).toEqual({
+      a: 14,
+      b: 13,
+      c: 13,
+    });
+    expect(getModelTotals(40, ["a", "b"], { a: 24 }, "split")).toEqual({
+      a: 24,
+      b: 20,
+    });
+    expect(getModelTotals(40, ["a", "b"], undefined, "all")).toEqual({
+      a: 40,
+      b: 40,
+    });
+  });
+
+  it("clamps displayed model progress to its assigned case total", () => {
+    expect(getModelProgress(12, 10)).toEqual({
+      completed: 10,
+      percent: 100,
+      finished: true,
+    });
+    expect(getModelProgress(-2, 10)).toEqual({
+      completed: 0,
+      percent: 0,
+      finished: false,
+    });
+    expect(getModelProgress(0, 0, true)).toEqual({
+      completed: 0,
+      percent: 100,
+      finished: true,
+    });
+  });
+
+  it("formats batch distribution and eligible counts with per-model totals", () => {
+    expect(
+      formatBatchDistribution(40, ["a", "b", "c"], {
+        a: 14,
+        b: 13,
+        c: 13,
+      }),
+    ).toBe("40 cases split across 3 models: 14, 13 and 13");
+    expect(formatBatchDistribution(40, ["a", "b"], { a: 40, b: 40 })).toBe(
+      "Every model answers all 40 cases",
+    );
+    expect(formatEligibleCases(12, 10)).toBe("10 eligible of 10 cases");
+  });
+
   it("maps summary IDs to model labels and versions", () => {
     const cards = makeModelCards(summary, models, { "model-a": "v1.2" });
 

@@ -12,6 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast-provider";
 import { usePolling } from "@/hooks/use-polling";
 import { getRun, getRunCases, getRunSummary, replayRun } from "@/lib/api";
+import {
+  formatBatchDistribution,
+  formatEligibleCases,
+  getModelProgress,
+  getModelTotals,
+} from "@/lib/results";
 import type { TranslationKey } from "@/lib/i18n";
 import type {
   AttackType,
@@ -51,7 +57,7 @@ type LiveResult = {
 export default function RunStatusPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const { notify } = useToast();
   const [replaying, setReplaying] = useState(false);
   const [replayError, setReplayError] = useState("");
@@ -88,19 +94,38 @@ export default function RunStatusPage() {
     if (pollingError) notify(pollingError.message, "failure");
   }, [casesPoll.error, notify, runPoll.error, summaryPoll.error]);
 
+  const modelTotals = run
+    ? getModelTotals(
+        run.config.split_mode === "all"
+          ? run.config.batch_size
+          : run.progress.total,
+        run.config.models,
+        run.progress.per_model_total,
+        run.config.split_mode,
+      )
+    : {};
+  const overallTotal = Object.values(modelTotals).reduce(
+    (total, modelTotal) => total + modelTotal,
+    0,
+  );
+  const overallCompleted = run
+    ? run.config.models.reduce((total, modelId) => {
+        const modelTotal = modelTotals[modelId] ?? 0;
+        const completed = run.progress.per_model[modelId] ?? 0;
+        return total + Math.min(modelTotal, Math.max(0, completed));
+      }, 0)
+    : 0;
   const progressPercent =
-    run && run.progress.total > 0
-      ? Math.min(
-          100,
-          Math.round((run.progress.completed / run.progress.total) * 100),
-        )
-      : 0;
+    overallTotal > 0
+      ? Math.min(100, Math.round((overallCompleted / overallTotal) * 100))
+      : run?.status === "done"
+        ? 100
+        : 0;
   const activeStage = run ? statusStage[run.status] : 0;
   const finishedCaseCount =
-    run && run.progress.total > 0 && casesPoll.data
+    run && overallTotal > 0 && casesPoll.data
       ? Math.ceil(
-          (run.progress.completed / run.progress.total) *
-            casesPoll.data.items.length,
+          (overallCompleted / overallTotal) * casesPoll.data.items.length,
         )
       : 0;
 
@@ -150,6 +175,23 @@ export default function RunStatusPage() {
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">
             {runTitle}
           </h1>
+          {run && (
+            <p className="mt-2 text-sm text-muted">
+              {formatBatchDistribution(
+                run.config.batch_size,
+                run.config.models,
+                getModelTotals(
+                  run.config.split_mode === "all"
+                    ? run.config.batch_size
+                    : run.progress.total,
+                  run.config.models,
+                  run.progress.per_model_total,
+                  run.config.split_mode,
+                ),
+                language,
+              )}
+            </p>
+          )}
           <p className="mt-2 break-all font-mono text-xs text-muted">{id}</p>
         </div>
         <RunStatusBadge status={run?.status} loading={runPoll.isLoading} />
@@ -234,8 +276,7 @@ export default function RunStatusPage() {
                 <h2 className="font-semibold">{t("overallProgress")}</h2>
                 {run ? (
                   <span className="font-mono tabular-nums text-brand">
-                    {run.progress.completed}/{run.progress.total} ·{" "}
-                    {progressPercent}%
+                    {overallCompleted}/{overallTotal} · {progressPercent}%
                   </span>
                 ) : (
                   <Skeleton className="h-4 w-24" />
@@ -273,7 +314,8 @@ export default function RunStatusPage() {
                       key={modelId}
                       modelId={modelId}
                       completed={run.progress.per_model[modelId] ?? 0}
-                      total={run.progress.total}
+                      total={modelTotals[modelId] ?? 0}
+                      done={run.status === "done"}
                     />
                   ))}
                 </div>
@@ -314,6 +356,7 @@ export default function RunStatusPage() {
                     key={modelId}
                     modelId={modelId}
                     summary={summaryPoll.data?.overall[modelId]}
+                    modelTotal={modelTotals[modelId] ?? 0}
                     loading={summaryPoll.isLoading}
                   />
                 ))}
@@ -405,7 +448,8 @@ export default function RunStatusPage() {
               key={modelId}
               modelId={modelId}
               completed={run.progress.per_model[modelId] ?? 0}
-              total={run.progress.total}
+              total={modelTotals[modelId] ?? 0}
+              done={run.status === "done"}
             />
           ))}
         </Card>
@@ -445,33 +489,43 @@ function ModelProgress({
   modelId,
   completed,
   total,
+  done = false,
 }: {
   modelId: string;
   completed: number;
   total: number;
+  done?: boolean;
 }) {
-  const percent =
-    total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  const { t } = useLanguage();
+  const progress = getModelProgress(completed, total, done);
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3 text-xs">
         <span className="truncate font-medium text-ink">{modelId}</span>
         <span className="shrink-0 font-mono tabular-nums text-muted">
-          {completed}/{total}
+          {progress.completed}/{total} - {progress.percent}%
+          {progress.finished && (
+            <span
+              className="ml-2 font-sans font-bold text-verified"
+              aria-label={t("stageDone")}
+            >
+              ✓
+            </span>
+          )}
         </span>
       </div>
       <div
         className="h-1.5 overflow-hidden rounded-full bg-elevated"
         role="progressbar"
         aria-label={`${modelId} progress`}
-        aria-valuenow={percent}
+        aria-valuenow={progress.percent}
         aria-valuemin={0}
         aria-valuemax={100}
       >
         <div
           className="h-full rounded-full bg-brand transition-all duration-500"
-          style={{ width: `${percent}%` }}
+          style={{ width: `${progress.percent}%` }}
         />
       </div>
     </div>
@@ -481,13 +535,15 @@ function ModelProgress({
 function BreakRateTile({
   modelId,
   summary,
+  modelTotal,
   loading,
 }: {
   modelId: string;
   summary?: OverallModelSummary;
+  modelTotal: number;
   loading: boolean;
 }) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   return (
     <Card className="space-y-3 p-4">
       <div className="flex items-start justify-between gap-2">
@@ -509,8 +565,12 @@ function BreakRateTile({
             </span>
           </p>
           <p className="text-[11px] text-muted">
-            {summary.tests} {t("graded")} · {summary.errors}{" "}
-            {t("errorsExcluded")}
+            {formatEligibleCases(
+              summary.tests - summary.errors,
+              modelTotal,
+              language,
+            )}{" "}
+            · {summary.errors} {t("errorsExcluded")}
           </p>
         </>
       ) : loading ? (

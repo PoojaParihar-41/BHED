@@ -27,6 +27,7 @@ export interface RunRequest {
   models: string[];
   temperature: number;
   seed: number;
+  split_mode?: "split" | "all";
 }
 
 export interface RunCreated {
@@ -48,6 +49,7 @@ export interface RunProgress {
   total: number;
   completed: number;
   per_model: Record<string, number>;
+  per_model_total?: Record<string, number>;
 }
 
 export interface RunDetail {
