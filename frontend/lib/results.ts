@@ -24,7 +24,7 @@ export interface BreakRateChartModel {
 
 export interface BreakRateChartPoint {
   attackType: AttackType;
-  [modelId: string]: number | string;
+  [modelId: string]: number | string | null;
 }
 
 export interface ConfidenceInterval {
@@ -36,6 +36,12 @@ export interface RateTone {
   text: string;
   bar: string;
   line: string;
+}
+
+export interface RunEligibility {
+  eligibleTests: number;
+  errors: number;
+  allModelsIneligible: boolean;
 }
 
 // Okabe-Ito-inspired hues remain distinguishable for common color-vision
@@ -63,7 +69,11 @@ export function makeModelCards(
         modelId,
         label: model?.label ?? modelId,
         provider: model?.provider ?? "Model provider unavailable",
-        version: modelVersions[modelId] ?? "version unavailable",
+        version:
+          getEligibleTestCount(modelSummary) > 0 &&
+          modelVersions[modelId] !== "provider-error"
+            ? modelVersions[modelId] ?? "version unavailable"
+            : "version unavailable",
         color: chartColors[index % chartColors.length],
         summary: modelSummary,
       };
@@ -86,21 +96,52 @@ export function makeChartData(
   return attackTypes.map((attackType) => {
     const point: BreakRateChartPoint = { attackType };
     for (const model of models) {
+      const overall = summary.overall[model.modelId];
       point[model.modelId] =
-        summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ?? 0;
+        overall && getEligibleTestCount(overall) > 0
+          ? summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ?? 0
+          : null;
     }
     return point;
   });
+}
+
+export function getEligibleTestCount(
+  summary: Pick<OverallModelSummary, "tests" | "errors">,
+): number {
+  return Math.max(0, summary.tests - summary.errors);
+}
+
+export function getRunEligibility(
+  modelCards: ModelResultCard[],
+): RunEligibility {
+  return {
+    eligibleTests: modelCards.reduce(
+      (total, model) => total + getEligibleTestCount(model.summary),
+      0,
+    ),
+    errors: modelCards.reduce((total, model) => total + model.summary.errors, 0),
+    allModelsIneligible:
+      modelCards.length > 0 &&
+      modelCards.every((model) => getEligibleTestCount(model.summary) === 0),
+  };
 }
 
 export function makeInsight(
   summary: RunSummary,
   modelCards: ModelResultCard[],
 ): string {
-  const mostBroken = [...modelCards].sort(
+  const eligibleModels = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) > 0,
+  );
+  const mostBroken = [...eligibleModels].sort(
     (first, second) => second.summary.break_rate - first.summary.break_rate,
   )[0];
-  if (!mostBroken) return "No model results are available for this run.";
+  if (!mostBroken) {
+    return modelCards.length > 0
+      ? "No eligible model results are available for this run."
+      : "No model results are available for this run.";
+  }
 
   const verdictCounts = summary.by_verdict[mostBroken.modelId] ?? {};
   const commonFailure = Object.entries(verdictCounts)

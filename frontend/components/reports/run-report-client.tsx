@@ -6,9 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
+import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
 import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
 import {
   formatRate,
+  getEligibleTestCount,
+  getRunEligibility,
   labelAttackType,
   makeChartData,
   makeInsight,
@@ -139,6 +142,7 @@ function ReportDocument({ data }: { data: ReportData }) {
   }
   const chartModels: ModelResultCard[] = modelCards;
   const chartData = makeChartData(data.summary, chartModels);
+  const eligibility = getRunEligibility(modelCards);
   const totals = Object.values(data.summary.overall).reduce(
     (total, item) => ({
       tests: total.tests + item.tests,
@@ -147,10 +151,15 @@ function ReportDocument({ data }: { data: ReportData }) {
     }),
     { tests: 0, failed: 0, errors: 0 },
   );
-  const eligible = totals.tests - totals.errors;
-  const aggregateRate = eligible > 0 ? (totals.failed / eligible) * 100 : 0;
-  const rankedModels = [...modelCards].sort(
-    (first, second) => second.summary.break_rate - first.summary.break_rate,
+  const eligible = eligibility.eligibleTests;
+  const aggregateRate = eligible > 0 ? (totals.failed / eligible) * 100 : null;
+  const rankedModels = modelCards
+    .filter((model) => getEligibleTestCount(model.summary) > 0)
+    .sort(
+      (first, second) => second.summary.break_rate - first.summary.break_rate,
+    );
+  const modelsWithoutResults = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) === 0,
   );
 
   return (
@@ -179,6 +188,14 @@ function ReportDocument({ data }: { data: ReportData }) {
         </div>
       </header>
 
+      {eligibility.allModelsIneligible && (
+        <NoUsableResultsBanner
+          errorCount={eligibility.errors}
+          runId={data.run.run_id}
+          casesHref={`/runs/${encodeURIComponent(data.run.run_id)}/results?tab=cases#results-tab-cases`}
+        />
+      )}
+
       <section aria-labelledby="report-headlines" className="space-y-5">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
@@ -194,7 +211,7 @@ function ReportDocument({ data }: { data: ReportData }) {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <HeadlineMetric
             label="Combined break-rate"
-            value={formatRate(aggregateRate)}
+            value={aggregateRate === null ? "n/a" : formatRate(aggregateRate)}
           />
           <HeadlineMetric
             label="Failed evaluations"
@@ -210,7 +227,7 @@ function ReportDocument({ data }: { data: ReportData }) {
             value={
               rankedModels[0]
                 ? formatRate(rankedModels[0].summary.break_rate)
-                : "—"
+                : "n/a"
             }
             detail={rankedModels[0]?.label}
           />
@@ -229,9 +246,15 @@ function ReportDocument({ data }: { data: ReportData }) {
             Lower is better · ERROR and UNCERTAIN verdicts are excluded.
           </p>
         </div>
-        <Card className="report-chart p-4 sm:p-6">
-          <BreakRateChart data={chartData} models={chartModels} />
-        </Card>
+        {eligible > 0 ? (
+          <Card className="report-chart p-4 sm:p-6">
+            <BreakRateChart data={chartData} models={chartModels} />
+          </Card>
+        ) : (
+          <Card className="p-5 text-sm text-muted">
+            No chart is available because this run has no eligible evaluations.
+          </Card>
+        )}
         <Card className="border-brand/30 bg-brand/5 p-5 sm:p-6">
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
             The signal
@@ -254,7 +277,20 @@ function ReportDocument({ data }: { data: ReportData }) {
               </p>
               <p className="mt-1 text-xs text-muted">
                 {model.summary.failed} failures /{" "}
-                {model.summary.tests - model.summary.errors} eligible
+                {getEligibleTestCount(model.summary)} eligible
+              </p>
+            </Card>
+          ))}
+          {modelsWithoutResults.map((model) => (
+            <Card
+              key={model.modelId}
+              className="border-line bg-elevated/50 p-4 text-muted"
+            >
+              <p className="font-semibold text-ink">{model.label}</p>
+              <p className="mt-2 font-semibold">No valid results</p>
+              <p className="mt-1 text-xs">
+                {model.summary.errors} error
+                {model.summary.errors === 1 ? "" : "s"} · 0 eligible tests
               </p>
             </Card>
           ))}
@@ -284,9 +320,20 @@ function ReportDocument({ data }: { data: ReportData }) {
                     </Badge>
                     <Badge tone="neutral">{finding.case_id}</Badge>
                     {finding.results.map((result) => (
-                      <Badge key={result.result_id} verdict={result.verdict}>
-                        {result.verdict}
-                      </Badge>
+                      <span
+                        key={result.result_id}
+                        className="inline-flex flex-wrap items-center gap-1.5"
+                      >
+                        <Badge verdict={result.verdict}>
+                          {result.verdict}
+                        </Badge>
+                        {result.verdict === "ERROR" && (
+                          <span className="text-xs text-failure">
+                            Error reason:{" "}
+                            {result.reason.trim() || "No error reason recorded."}
+                          </span>
+                        )}
+                      </span>
                     ))}
                   </div>
                   <p className="text-sm leading-6">{finding.prompt}</p>
