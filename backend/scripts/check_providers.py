@@ -17,7 +17,10 @@ from app.gateway.factory import build_gateway
 from app.gateway.provider import ChatMessage
 from app.gateway.registry import ModelRegistry
 
-REQUIRED_PROVIDERS = ("groq", "gemini", "mistral", "openrouter")
+REQUIRED_PROVIDERS = ("groq", "gemini", "openrouter")
+UNSUPPORTED_FREE_PROVIDERS = {
+    "mistral": "Mistral Free mode does not include API inference; skipping live API check."
+}
 
 
 async def check_providers(require_all: bool) -> int:
@@ -31,6 +34,8 @@ async def check_providers(require_all: bool) -> int:
     registry = ModelRegistry.from_settings(settings)
     missing = 0
     failures = 0
+    for provider_name, reason in UNSUPPORTED_FREE_PROVIDERS.items():
+        print(f"SKIP {provider_name}: {reason}")
     for provider_name in REQUIRED_PROVIDERS:
         candidates = [
             model
@@ -85,7 +90,10 @@ async def check_providers(require_all: bool) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Check Groq, Gemini, Mistral, and OpenRouter connectivity."
+        description=(
+            "Check Groq, Gemini, and OpenRouter free API connectivity. "
+            "Mistral Free mode is explicitly skipped."
+        )
     )
     parser.add_argument(
         "--allow-missing",
@@ -97,4 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print("Provider connectivity check interrupted.", file=sys.stderr)
+        raise SystemExit(130)

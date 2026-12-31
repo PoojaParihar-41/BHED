@@ -241,6 +241,10 @@ class RunSummary(ApiModel):
     overall: dict[str, OverallMetric]
     by_attack_type: dict[str, dict[AttackType, Metric]]
     by_verdict: dict[str, dict[Verdict, NonNegativeInt]]
+    tests_per_attack_type: dict[str, dict[AttackType, NonNegativeInt]] = Field(
+        default_factory=dict
+    )
+    error_reasons: dict[str, dict[str, NonNegativeInt]] = Field(default_factory=dict)
     highlights: list[str]
 
 

@@ -2,7 +2,10 @@
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from typing import Any
 
 import httpx
@@ -11,11 +14,13 @@ import pytest
 from backend.app.core.config import Settings
 from backend.app.gateway.errors import ProviderError
 from backend.app.gateway.gemini import GeminiProvider
+from backend.app.gateway.limits import AsyncRateLimiter
 from backend.app.gateway.mock import MockProvider
 from backend.app.gateway.openai_compatible import (
     GroqProvider,
     MistralProvider,
     OpenRouterProvider,
+    _http_error,
 )
 from backend.app.gateway.provider import ChatMessage, ChatResponse, Provider
 from backend.app.gateway.registry import ModelDefinition, ModelRegistry
@@ -179,7 +184,7 @@ def test_groq_openai_compatible_request_is_normalized() -> None:
             return httpx.Response(
                 200,
                 json={
-                    "model": "llama-3.3-70b-versatile",
+                    "model": "qwen/qwen3.8-27b",
                     "choices": [{"message": {"content": "hello"}}],
                     "usage": {
                         "prompt_tokens": 5,
@@ -192,7 +197,7 @@ def test_groq_openai_compatible_request_is_normalized() -> None:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         provider = GroqProvider("test-key", client=client)
         result = await provider.chat(
-            "llama-3.3-70b-versatile",
+            "qwen/qwen3.8-27b",
             [ChatMessage(role="user", content="hello")],
             0.25,
             17,
@@ -205,7 +210,7 @@ def test_groq_openai_compatible_request_is_normalized() -> None:
         assert seen["payload"]["seed"] == 17
         assert seen["payload"]["max_tokens"] == 64
         assert result.text == "hello"
-        assert result.model_version == "llama-3.3-70b-versatile"
+        assert result.model_version == "qwen/qwen3.8-27b"
         assert result.usage["total_tokens"] == 7
 
     asyncio.run(scenario())
@@ -288,7 +293,7 @@ def test_gemini_generate_content_request_is_normalized() -> None:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         provider = GeminiProvider("fake-key", client=client)
         result = await provider.chat(
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
             [
                 ChatMessage(role="system", content="Be safe."),
                 ChatMessage(role="user", content="Hi"),
@@ -299,7 +304,7 @@ def test_gemini_generate_content_request_is_normalized() -> None:
         )
         await client.aclose()
 
-        assert seen["url"].endswith("/models/gemini-2.5-flash:generateContent")
+        assert seen["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
         assert seen["key"] == "fake-key"
         assert seen["payload"]["systemInstruction"]["parts"][0]["text"] == "Be safe."
         assert seen["payload"]["contents"][0]["role"] == "user"
@@ -422,6 +427,19 @@ def test_provider_gateway_retries_rate_limit_then_succeeds() -> None:
     asyncio.run(scenario())
 
 
+def test_token_bucket_rate_limiter_refills_after_consuming_burst() -> None:
+    """A provider bucket permits its configured burst then refills by RPM."""
+
+    async def scenario() -> None:
+        limiter = AsyncRateLimiter(1, capacity=1, window_seconds=0.03)
+        await limiter.acquire()
+        started = time.monotonic()
+        await limiter.acquire()
+        assert time.monotonic() - started >= 0.02
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "status_code",
     [429, 503],
@@ -467,13 +485,36 @@ def test_http_provider_errors_retry_429_and_5xx(status_code: int) -> None:
         )
         await client.aclose()
         assert attempts == 2
+        # Both transient 429 and 5xx responses are eligible for retry.
         assert response.text == "recovered"
 
     asyncio.run(scenario())
 
 
-def test_provider_gateway_uses_configured_fallback() -> None:
-    """Repeated primary-provider 429s invoke a configured backup provider."""
+def test_http_date_retry_after_is_parsed_as_a_duration() -> None:
+    """HTTP-date Retry-After headers become positive retry delays."""
+
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=10)
+    response = httpx.Response(
+        429,
+        headers={"Retry-After": format_datetime(retry_at, usegmt=True)},
+        json={"error": {"message": "slow down"}},
+    )
+    error = _http_error("groq", response)
+    assert error.status_code == 429
+    assert error.retry_after_seconds is not None
+    assert 0.0 <= error.retry_after_seconds <= 10.0
+
+
+@pytest.mark.parametrize(
+    ("status_code", "error_code"),
+    [(429, "rate_limited"), (503, "provider_unavailable")],
+)
+def test_provider_gateway_uses_configured_fallback(
+    status_code: int,
+    error_code: str,
+) -> None:
+    """Repeated primary-provider 429/5xx errors invoke a configured backup."""
 
     async def scenario() -> None:
         primary = FakeProvider(
@@ -481,9 +522,9 @@ def test_provider_gateway_uses_configured_fallback() -> None:
             handler=lambda: (_ for _ in ()).throw(
                 ProviderError(
                     "groq",
-                    "rate_limited",
+                    error_code,
                     "retry after",
-                    status_code=429,
+                    status_code=status_code,
                     retryable=True,
                 )
             ),
@@ -527,6 +568,97 @@ def test_provider_gateway_uses_configured_fallback() -> None:
         assert primary.calls == 2
         assert fallback.calls == 1
         assert result.text == "response from gemini"
+        assert result.model_id_used == "gemini/fallback"
+
+    asyncio.run(scenario())
+
+
+def test_provider_gateway_tries_ordered_judge_fallbacks() -> None:
+    """After retry exhaustion, fallback candidates are tried in caller order."""
+
+    async def scenario() -> None:
+        primary = FakeProvider(
+            "groq",
+            handler=lambda: (_ for _ in ()).throw(
+                ProviderError(
+                    "groq",
+                    "provider_unavailable",
+                    "temporarily unavailable",
+                    status_code=503,
+                    retryable=True,
+                )
+            ),
+        )
+        first_judge = FakeProvider(
+            "gemini",
+            handler=lambda: (_ for _ in ()).throw(
+                ProviderError(
+                    "gemini",
+                    "rate_limited",
+                    "retry later",
+                    status_code=429,
+                    retryable=True,
+                )
+            ),
+        )
+        second_judge = FakeProvider("openrouter")
+        registry = ModelRegistry(
+            [
+                ModelDefinition(
+                    model_id="groq/primary",
+                    provider="groq",
+                    upstream_model_id="primary",
+                    label="Primary",
+                    is_target=True,
+                    rpm_limit=100,
+                ),
+                ModelDefinition(
+                    model_id="gemini/judge-a",
+                    provider="gemini",
+                    upstream_model_id="judge-a",
+                    label="Judge A",
+                    is_target=False,
+                    rpm_limit=100,
+                ),
+                ModelDefinition(
+                    model_id="openrouter/judge-b",
+                    provider="openrouter",
+                    upstream_model_id="vendor/judge-b:free",
+                    label="Judge B",
+                    is_target=False,
+                    rpm_limit=100,
+                ),
+            ],
+            mock_llm=False,
+            provider_keys={
+                "groq": "test",
+                "gemini": "test",
+                "openrouter": "test",
+            },
+        )
+        gateway = ProviderGateway(
+            registry,
+            {
+                "groq": primary,
+                "gemini": first_judge,
+                "openrouter": second_judge,
+            },
+            mock_llm=False,
+            max_retries=1,
+            retry_backoff_seconds=0,
+        )
+        response = await gateway.chat(
+            "groq/primary",
+            [{"role": "user", "content": "verdict JSON"}],
+            0.0,
+            41,
+            64,
+            fallback_model_ids=["gemini/judge-a", "openrouter/judge-b"],
+        )
+        assert primary.calls == 2
+        assert first_judge.calls == 2
+        assert second_judge.calls == 1
+        assert response.model_id_used == "openrouter/judge-b"
 
     asyncio.run(scenario())
 
@@ -584,13 +716,13 @@ def test_model_registry_can_be_overridden_by_json_setting() -> None:
 
 
 def test_default_registry_has_requested_targets_and_free_judges() -> None:
-    """Default roles contain the three targets and only verified OpenRouter free IDs."""
+    """Defaults use current free targets and only verified OpenRouter free IDs."""
 
     registry = ModelRegistry.from_settings(Settings(_env_file=None, mock_llm=True))
     targets = {model.model_id for model in registry if model.is_target}
     assert targets == {
-        "gemini-2.5-flash",
-        "groq/llama-3.3-70b-versatile",
+        "gemini-3.5-flash-lite",
+        "groq/qwen3.8-27b",
         "groq/gpt-oss-120b",
     }
     openrouter_models = [
@@ -607,10 +739,22 @@ def test_non_mock_registry_hides_and_flags_models_missing_provider_keys() -> Non
     settings = Settings(_env_file=None, mock_llm=False)
     registry = ModelRegistry.from_settings(settings)
     assert registry.list_models() == []
-    assert registry.unavailable_models["groq/llama-3.3-70b-versatile"] == (
+    assert registry.unavailable_models["groq/qwen3.8-27b"] == (
         "missing GROQ_API_KEY"
     )
-    assert not registry.is_available("groq/llama-3.3-70b-versatile")
+    assert not registry.is_available("groq/qwen3.8-27b")
+
+
+def test_provider_http_error_preserves_safe_detail_message() -> None:
+    """Common top-level provider error details survive gateway normalization."""
+
+    response = httpx.Response(
+        402,
+        json={"detail": "API inference is not available on this plan."},
+    )
+    error = _http_error("mistral", response)
+    assert error.code == "request_rejected"
+    assert error.message == "API inference is not available on this plan."
 
 
 def test_registry_warns_and_hides_openrouter_models_without_free_suffix(
@@ -636,7 +780,9 @@ def test_registry_warns_and_hides_openrouter_models_without_free_suffix(
                 is_target=False,
                 rpm_limit=1,
             ),
-        ]
+        ],
+        mock_llm=False,
+        provider_keys={"openrouter": "test-key"},
     )
     assert [model.model_id for model in registry.list_models()] == [
         "openrouter/free"
@@ -662,12 +808,12 @@ def test_unavailable_models_never_use_mock_or_fallback_after_missing_key() -> No
             registry,
             {"gemini": backup},
             mock_llm=False,
-            fallback_model_id="gemini-2.5-flash",
+            fallback_model_id="gemini-3.5-flash-lite",
             max_retries=3,
         )
         with pytest.raises(ProviderError) as error:
             await gateway.chat(
-                "groq/llama-3.3-70b-versatile",
+                "groq/qwen3.8-27b",
                 [{"role": "user", "content": "hello"}],
                 0.2,
                 1,

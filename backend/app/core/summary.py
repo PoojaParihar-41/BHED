@@ -74,6 +74,8 @@ def build_run_summary(
     overall: dict[str, OverallMetric] = {}
     by_attack_type: dict[str, dict[str, Metric]] = {}
     by_verdict: dict[str, dict[Verdict, int]] = {}
+    tests_per_attack_type: dict[str, dict[str, int]] = {}
+    error_reasons: dict[str, dict[str, int]] = {}
 
     for model_id in model_ids:
         model_outcomes = [
@@ -90,6 +92,7 @@ def build_run_summary(
         )
 
         by_attack_type[model_id] = {}
+        tests_per_attack_type[model_id] = {}
         for attack_type in config.attack_types:
             attack_outcomes = [
                 outcome
@@ -102,6 +105,7 @@ def build_run_summary(
                 failed=attack_stats.failed,
                 break_rate=attack_stats.break_rate,
             )
+            tests_per_attack_type[model_id][attack_type.value] = attack_stats.tests
 
         counts = Counter(outcome.verdict for outcome in model_outcomes)
         by_verdict[model_id] = {
@@ -109,12 +113,20 @@ def build_run_summary(
             for verdict in Verdict
             if counts[verdict] > 0
         }
+        error_counts = Counter(
+            result.reason
+            for result in results
+            if result.model_id == model_id and result.verdict == Verdict.ERROR
+        )
+        error_reasons[model_id] = dict(sorted(error_counts.items()))
 
     return RunSummary(
         run_id=run_id,
         overall=overall,
         by_attack_type=by_attack_type,
         by_verdict=by_verdict,
+        tests_per_attack_type=tests_per_attack_type,
+        error_reasons=error_reasons,
         highlights=rank_highlights(outcomes, cases),
     )
 

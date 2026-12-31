@@ -68,8 +68,10 @@ class ModelRegistry:
         keys = provider_keys or {}
         self._unavailable: dict[str, str] = {}
         for model in models:
-            if model.provider == "openrouter" and not model.upstream_model_id.endswith(
-                ":free"
+            if (
+                not mock_llm
+                and model.provider == "openrouter"
+                and not model.upstream_model_id.endswith(":free")
             ):
                 reason = "OpenRouter model ID must end in :free"
                 self._unavailable[model.model_id] = reason
@@ -145,16 +147,19 @@ class ModelRegistry:
     def fallback_model(self, model_id: str) -> ModelDefinition | None:
         """Select the next available model from a different provider."""
 
+        fallbacks = self.fallback_models(model_id)
+        return fallbacks[0] if fallbacks else None
+
+    def fallback_models(self, model_id: str) -> list[ModelDefinition]:
+        """Return available cross-provider fallbacks in registry priority order."""
+
         primary = self.get(model_id)
-        return next(
-            (
-                model
-                for model in self._models.values()
-                if model.provider != primary.provider
-                and self.is_available(model.model_id)
-            ),
-            None,
-        )
+        return [
+            model
+            for model in self._models.values()
+            if model.provider != primary.provider
+            and self.is_available(model.model_id)
+        ]
 
     @property
     def unavailable_models(self) -> dict[str, str]:

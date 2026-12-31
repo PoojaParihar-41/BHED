@@ -42,3 +42,16 @@ def test_openapi_includes_domain_schemas(client: TestClient) -> None:
 
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
     assert {"Case", "Result", "Patch", "RunSummary", "ErrorResponse"} <= schemas.keys()
+
+
+def test_unknown_route_uses_error_envelope(client: TestClient) -> None:
+    """Unknown routes use the same stable error envelope as API failures."""
+
+    response = client.get("/api/not-a-route")
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {
+            "code": "http_error",
+            "message": "Not Found",
+        }
+    }

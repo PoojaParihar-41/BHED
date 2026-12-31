@@ -11,7 +11,7 @@ GET  /api/models -> [{model_id, provider, label, is_target}]
 POST /api/runs {domain, attack_types[], batch_size, models[], temperature, seed} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
 GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}}, created_at, error}
-GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, highlights:[case_id]}
+GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, tests_per_attack_type:{model_id:{attack_type:n}}, error_reasons:{model_id:{reason:n}}, highlights:[case_id]}
 GET  /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= -> {items:[CaseWithResults], total}
 GET  /api/runs/{id}/cases/{case_id} -> CaseWithResults
 GET  /api/runs/{id}/export?format=json|csv -> file download
@@ -59,3 +59,15 @@ contract-change pull request before consumers rely on the fields.
 a new `cancelled` run state, an accepted cancellation reports `status=failed`
 and sets the run error to `Run cancelled by user.` Review this behavior in the
 B1-S6 contract-change pull request.
+
+## Contract change proposed in B1-I2-STABILITY
+
+The run summary adds `tests_per_attack_type` (logical test counts per model and
+attack type) and `error_reasons` (ERROR result counts grouped by model and
+sanitized reason). Existing `overall.ci_low` and `overall.ci_high` remain the
+95% Wilson interval. These additive fields require review in the
+B1-I2-STABILITY contract-change pull request before frontend consumers rely on
+them.
+
+Run execution is chunked internally and resumes persisted non-terminal runs on
+backend startup. These operational changes do not alter the v1 request shape.
