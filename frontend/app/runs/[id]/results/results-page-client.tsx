@@ -73,6 +73,13 @@ function RunResultsContent({ id }: { id: string }) {
   const [activeTab, setActiveTab] = useState<ResultsTab>("overview");
 
   useEffect(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (tabs.some((tab) => tab.id === requestedTab)) {
+      setActiveTab(requestedTab as ResultsTab);
+    }
+  }, []);
+
+  useEffect(() => {
     let active = true;
 
     Promise.all([
@@ -184,6 +191,7 @@ function RunResultsContent({ id }: { id: string }) {
             summary={data.summary}
             modelCards={modelCards}
             models={data.models}
+            onShowCases={() => setActiveTab("cases")}
           />
         ) : activeTab === "cases" ? (
           <Suspense fallback={<CasesTabFallback />}>

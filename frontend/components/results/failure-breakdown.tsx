@@ -1,6 +1,7 @@
 import { Card } from "@/components/ui/card";
 import {
   formatRate,
+  getEligibleTestCount,
   labelAttackType,
   titleCase,
   type ModelResultCard,
@@ -94,12 +95,21 @@ export function FailureBreakdown({
                     {model.label}
                   </th>
                   {attackTypes.map((attackType) => {
+                    const modelHasEligibleTests =
+                      getEligibleTestCount(model.summary) > 0;
                     const rate =
                       summary.by_attack_type[model.modelId]?.[attackType]
                         ?.break_rate;
                     return (
                       <td key={attackType} className="p-0">
-                        {rate === undefined ? (
+                        {!modelHasEligibleTests ? (
+                          <span
+                            className="flex min-h-12 items-center justify-center rounded-lg border border-line bg-elevated text-xs font-medium text-muted"
+                            aria-label={`${model.label}, ${labelAttackType(attackType)}: not applicable, no eligible tests`}
+                          >
+                            n/a
+                          </span>
+                        ) : rate === undefined ? (
                           <span
                             className="flex min-h-12 items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
                             aria-label={`${model.label}, ${labelAttackType(attackType)}: no data`}

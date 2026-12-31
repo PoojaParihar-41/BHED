@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Model, RunSummary } from "./types";
 import {
   getRateTone,
+  getEligibleTestCount,
+  getRunEligibility,
   makeChartData,
   makeInsight,
   makeModelCards,
@@ -80,6 +82,85 @@ describe("results view model", () => {
 
     expect(makeInsight(summary, cards)).toBe(
       "Model A failed 31.58% of eligible tests; its most common failure verdict was Biased; code-mixed prompts had its highest attack-type break-rate (60%).",
+    );
+  });
+
+  it("marks an all-error run as having no usable results", () => {
+    const allErrorSummary: RunSummary = {
+      ...summary,
+      overall: {
+        "model-a": { tests: 8, failed: 0, errors: 8, break_rate: 0 },
+        "model-b": { tests: 8, failed: 0, errors: 8, break_rate: 0 },
+      },
+      by_attack_type: {
+        "model-a": { code_mixed: { tests: 4, failed: 0, break_rate: 0 } },
+        "model-b": { code_mixed: { tests: 4, failed: 0, break_rate: 0 } },
+      },
+    };
+    const cards = makeModelCards(allErrorSummary, models, {
+      "model-a": "provider-error",
+      "model-b": "provider-error",
+    });
+    const chartModels = cards.map(({ modelId, label, color }) => ({
+      modelId,
+      label,
+      color,
+    }));
+
+    expect(getRunEligibility(cards)).toEqual({
+      eligibleTests: 0,
+      errors: 16,
+      allModelsIneligible: true,
+    });
+    expect(cards.map(({ version }) => version)).toEqual([
+      "version unavailable",
+      "version unavailable",
+    ]);
+    expect(makeInsight(allErrorSummary, cards)).toBe(
+      "No eligible model results are available for this run.",
+    );
+    expect(makeChartData(allErrorSummary, chartModels)).toEqual([
+      { attackType: "code_mixed", "model-a": null, "model-b": null },
+    ]);
+  });
+
+  it("excludes one all-error model from rankings and chart rates", () => {
+    const partiallyFailedSummary: RunSummary = {
+      ...summary,
+      overall: {
+        "model-a": { tests: 8, failed: 0, errors: 8, break_rate: 0 },
+        "model-b": { tests: 20, failed: 2, errors: 0, break_rate: 10 },
+      },
+    };
+    const cards = makeModelCards(partiallyFailedSummary, models, {});
+    const chartModels = cards.map(({ modelId, label, color }) => ({
+      modelId,
+      label,
+      color,
+    }));
+
+    expect(getRunEligibility(cards).allModelsIneligible).toBe(false);
+    expect(getEligibleTestCount(cards[0].summary)).toBe(0);
+    expect(makeInsight(partiallyFailedSummary, cards)).toContain(
+      "Model B failed 10% of eligible tests",
+    );
+    expect(makeChartData(partiallyFailedSummary, chartModels)[0]).toMatchObject({
+      "model-a": null,
+      "model-b": 20,
+    });
+  });
+
+  it("preserves the normal-run eligibility and break-rate insight", () => {
+    const cards = makeModelCards(summary, models, {});
+
+    expect(getRunEligibility(cards)).toEqual({
+      eligibleTests: 39,
+      errors: 1,
+      allModelsIneligible: false,
+    });
+    expect(getEligibleTestCount(cards[0].summary)).toBe(19);
+    expect(makeInsight(summary, cards)).toContain(
+      "Model A failed 31.58% of eligible tests",
     );
   });
 

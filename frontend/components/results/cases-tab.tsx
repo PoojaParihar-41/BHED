@@ -428,6 +428,17 @@ export function CasesTab({ runId, models }: CasesTabProps) {
                             </span>
                           )}
                         </div>
+                        {results
+                          .filter(({ result }) => result.verdict === "ERROR")
+                          .map(({ result, variant }) => (
+                            <p
+                              key={`error-${result.result_id}-${variant ?? "single"}`}
+                              className="mt-2 max-w-72 text-xs leading-5 text-failure"
+                            >
+                              <span className="font-semibold">Error reason: </span>
+                              {result.reason.trim() || "No error reason recorded."}
+                            </p>
+                          ))}
                       </td>
                     </tr>
                   );
