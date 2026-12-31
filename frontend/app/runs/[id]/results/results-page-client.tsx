@@ -62,22 +62,35 @@ const tabs: Array<{
   },
 ];
 
-export default function RunResultsPageClient({ id }: { id: string }) {
-  return <RunResultsContent key={id} id={id} />;
+export default function RunResultsPageClient({
+  id,
+  initialTab,
+}: {
+  id: string;
+  initialTab?: string;
+}) {
+  const selectedTab =
+    tabs.find((tab) => tab.id === initialTab)?.id ?? "overview";
+  return (
+    <RunResultsContent
+      key={`${id}:${selectedTab}`}
+      id={id}
+      initialTab={selectedTab}
+    />
+  );
 }
 
-function RunResultsContent({ id }: { id: string }) {
+function RunResultsContent({
+  id,
+  initialTab,
+}: {
+  id: string;
+  initialTab: ResultsTab;
+}) {
   const [data, setData] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<ResultsTab>("overview");
-
-  useEffect(() => {
-    const requestedTab = new URLSearchParams(window.location.search).get("tab");
-    if (tabs.some((tab) => tab.id === requestedTab)) {
-      setActiveTab(requestedTab as ResultsTab);
-    }
-  }, []);
+  const [activeTab, setActiveTab] = useState<ResultsTab>(initialTab);
 
   useEffect(() => {
     let active = true;
