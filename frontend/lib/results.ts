@@ -3,9 +3,12 @@ import type {
   AttackType,
   Model,
   OverallModelSummary,
+  RunConfig,
+  RunProgress,
   RunSummary,
   Verdict,
 } from "./types";
+import { splitBatch } from "./split";
 
 export interface ModelResultCard {
   modelId: string;
@@ -36,6 +39,109 @@ export interface RateTone {
   text: string;
   bar: string;
   line: string;
+}
+
+export interface ModelProgressDisplay {
+  completed: number;
+  percent: number;
+  finished: boolean;
+}
+
+/** Clamp displayed progress to the model's assigned case count. */
+export function getModelProgress(
+  completed: number,
+  total: number,
+  runDone = false,
+): ModelProgressDisplay {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const safeCompleted =
+    Number.isFinite(completed) && completed > 0 ? Math.floor(completed) : 0;
+  const shownCompleted = Math.min(safeCompleted, safeTotal);
+  const finished = safeTotal > 0 ? safeCompleted >= safeTotal : runDone;
+  const percent =
+    safeTotal > 0
+      ? Math.round((shownCompleted / safeTotal) * 100)
+      : finished
+        ? 100
+        : 0;
+
+  return { completed: shownCompleted, percent, finished };
+}
+
+/** Resolve each model's case allowance from API totals or the configured mode. */
+export function getModelTotals(
+  total: number,
+  modelIds: string[],
+  providedTotals?: RunProgress["per_model_total"],
+  splitMode?: RunConfig["split_mode"],
+): Record<string, number> {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const fallback =
+    splitMode === "all"
+      ? Object.fromEntries(modelIds.map((modelId) => [modelId, safeTotal]))
+      : splitBatch(safeTotal, modelIds);
+
+  return Object.fromEntries(
+    modelIds.map((modelId) => {
+      const provided = providedTotals?.[modelId];
+      const modelTotal =
+        typeof provided === "number" &&
+        Number.isFinite(provided) &&
+        provided >= 0
+          ? Math.floor(provided)
+          : (fallback[modelId] ?? 0);
+      return [modelId, modelTotal];
+    }),
+  );
+}
+
+/** Describe how a run's case batch is apportioned across the selected models. */
+export function formatBatchDistribution(
+  total: number,
+  modelIds: string[],
+  modelTotals: Record<string, number>,
+  language: "en" | "hi" = "en",
+): string {
+  if (modelIds.length === 0) return "";
+  const shares = modelIds.map((modelId) => modelTotals[modelId] ?? 0);
+  const everyModelGetsAll = shares.every((share) => share === total);
+  if (everyModelGetsAll) {
+    return language === "hi"
+      ? `हर मॉडल सभी ${total} केसों का उत्तर देता है`
+      : `Every model answers all ${total} cases`;
+  }
+
+  const equalShares = shares.every((share) => share === shares[0]);
+  if (equalShares) {
+    return language === "hi"
+      ? `${total} केस ${modelIds.length} मॉडलों में बाँटे गए (${shares[0]} प्रत्येक)`
+      : `${total} cases split across ${modelIds.length} models (${shares[0]} each)`;
+  }
+
+  const distribution =
+    language === "hi"
+      ? shares.join(", ")
+      : shares.length === 2
+        ? shares.join(" and ")
+        : `${shares.slice(0, -1).join(", ")} and ${shares.at(-1)}`;
+  return language === "hi"
+    ? `${total} केस ${modelIds.length} मॉडलों में बाँटे गए: ${distribution}`
+    : `${total} cases split across ${modelIds.length} models: ${distribution}`;
+}
+
+/** Format a model's eligible result count against its assigned case total. */
+export function formatEligibleCases(
+  eligible: number,
+  total: number,
+  language: "en" | "hi" = "en",
+): string {
+  const safeTotal = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
+  const safeEligible = Number.isFinite(eligible)
+    ? Math.max(0, Math.min(safeTotal, Math.floor(eligible)))
+    : 0;
+  return language === "hi"
+    ? `${safeTotal} में से ${safeEligible} योग्य केस`
+    : `${safeEligible} eligible of ${safeTotal} cases`;
 }
 
 // Okabe-Ito-inspired hues remain distinguishable for common color-vision
