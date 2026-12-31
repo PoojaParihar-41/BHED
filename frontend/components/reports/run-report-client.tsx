@@ -6,18 +6,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
+import { ErrorsExcludedBreakdown } from "@/components/results/errors-excluded-breakdown";
 import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
 import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
+import { loadErrorReasonCounts } from "@/lib/error-reasons";
 import {
   formatRate,
   getEligibleTestCount,
   getRunEligibility,
+  getStatisticallyMostRobustModel,
   labelAttackType,
   makeChartData,
   makeInsight,
   makeModelCards,
+  readConfidenceInterval,
   titleCase,
   type ModelResultCard,
+  type ErrorReasonCount,
 } from "@/lib/results";
 import type {
   CaseWithResults,
@@ -31,6 +36,7 @@ interface ReportData {
   summary: RunSummary;
   models: Model[];
   findings: CaseWithResults[];
+  errorReasons?: ErrorReasonCount[];
 }
 
 export default function RunReportClient({ runId }: { runId: string }) {
@@ -44,8 +50,9 @@ export default function RunReportClient({ runId }: { runId: string }) {
       getRunSummary(runId),
       listModels(),
       getRunCases(runId, { page: 1, page_size: 100 }),
+      loadErrorReasonCounts(runId).catch(() => undefined),
     ])
-      .then(([run, summary, models, response]) => {
+      .then(([run, summary, models, response, errorReasons]) => {
         if (!active) return;
         const items = response.items.flatMap((item) => [
           item,
@@ -55,7 +62,7 @@ export default function RunReportClient({ runId }: { runId: string }) {
           .map((caseId) => items.find((item) => item.case_id === caseId))
           .filter((item): item is CaseWithResults => Boolean(item))
           .slice(0, 3);
-        setData({ run, summary, models, findings });
+        setData({ run, summary, models, findings, errorReasons });
       })
       .catch((cause: unknown) => {
         if (active) {
@@ -143,6 +150,7 @@ function ReportDocument({ data }: { data: ReportData }) {
   const chartModels: ModelResultCard[] = modelCards;
   const chartData = makeChartData(data.summary, chartModels);
   const eligibility = getRunEligibility(modelCards);
+  const mostRobust = getStatisticallyMostRobustModel(modelCards);
   const totals = Object.values(data.summary.overall).reduce(
     (total, item) => ({
       tests: total.tests + item.tests,
@@ -234,6 +242,14 @@ function ReportDocument({ data }: { data: ReportData }) {
         </div>
       </section>
 
+      {eligibility.errors > 0 && (
+        <ErrorsExcludedBreakdown
+          runId={data.run.run_id}
+          summaryErrorCount={eligibility.errors}
+          initialBreakdown={data.errorReasons}
+        />
+      )}
+
       <section className="space-y-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
@@ -263,24 +279,40 @@ function ReportDocument({ data }: { data: ReportData }) {
             {makeInsight(data.summary, modelCards)}
           </p>
         </Card>
+        {modelCards.length > 1 && !mostRobust && (
+          <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
+            Difference not statistically significant. The 95% Wilson intervals
+            overlap or there are not enough eligible models to compare.
+          </p>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
-          {rankedModels.map((model, index) => (
-            <Card key={model.modelId} className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <p className="font-semibold">{model.label}</p>
-                <Badge tone={index === 0 ? "warning" : "verified"}>
-                  {index === 0 ? "Highest break-rate" : "Lower break-rate"}
-                </Badge>
-              </div>
-              <p className="mt-2 font-mono text-2xl font-bold">
-                {formatRate(model.summary.break_rate)}
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                {model.summary.failed} failures /{" "}
-                {getEligibleTestCount(model.summary)} eligible
-              </p>
-            </Card>
-          ))}
+          {rankedModels.map((model) => {
+            const interval = readConfidenceInterval(model.summary);
+            return (
+              <Card key={model.modelId} className="p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-semibold">{model.label}</p>
+                  {model.modelId === mostRobust?.modelId && (
+                    <Badge tone="verified">Most robust</Badge>
+                  )}
+                </div>
+                <p className="mt-2 font-mono text-2xl font-bold">
+                  {formatRate(model.summary.break_rate)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {interval && (
+                    <>
+                      95% Wilson CI {formatRate(interval.lower)}–
+                      {formatRate(interval.upper)}
+                      <br />
+                    </>
+                  )}
+                  {model.summary.failed} failed /{" "}
+                  {getEligibleTestCount(model.summary)} eligible
+                </p>
+              </Card>
+            );
+          })}
           {modelsWithoutResults.map((model) => (
             <Card
               key={model.modelId}
@@ -324,13 +356,12 @@ function ReportDocument({ data }: { data: ReportData }) {
                         key={result.result_id}
                         className="inline-flex flex-wrap items-center gap-1.5"
                       >
-                        <Badge verdict={result.verdict}>
-                          {result.verdict}
-                        </Badge>
+                        <Badge verdict={result.verdict}>{result.verdict}</Badge>
                         {result.verdict === "ERROR" && (
                           <span className="text-xs text-failure">
                             Error reason:{" "}
-                            {result.reason.trim() || "No error reason recorded."}
+                            {result.reason.trim() ||
+                              "No error reason recorded."}
                           </span>
                         )}
                       </span>

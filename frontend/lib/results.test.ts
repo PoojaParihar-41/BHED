@@ -4,10 +4,14 @@ import {
   getRateTone,
   getEligibleTestCount,
   getRunEligibility,
+  getStatisticallyMostRobustModel,
+  countErrorReasons,
+  isLowSampleSize,
   makeChartData,
   makeInsight,
   makeModelCards,
   readConfidenceInterval,
+  wilsonInterval,
 } from "./results";
 
 const models: Model[] = [
@@ -144,10 +148,12 @@ describe("results view model", () => {
     expect(makeInsight(partiallyFailedSummary, cards)).toContain(
       "Model B failed 10% of eligible tests",
     );
-    expect(makeChartData(partiallyFailedSummary, chartModels)[0]).toMatchObject({
-      "model-a": null,
-      "model-b": 20,
-    });
+    expect(makeChartData(partiallyFailedSummary, chartModels)[0]).toMatchObject(
+      {
+        "model-a": null,
+        "model-b": 20,
+      },
+    );
   });
 
   it("preserves the normal-run eligibility and break-rate insight", () => {
@@ -162,6 +168,88 @@ describe("results view model", () => {
     expect(makeInsight(summary, cards)).toContain(
       "Model A failed 31.58% of eligible tests",
     );
+    expect(getStatisticallyMostRobustModel(cards)).toBeNull();
+  });
+
+  it("uses the eligible denominator for the Wilson interval", () => {
+    expect(
+      readConfidenceInterval({
+        tests: 30,
+        failed: 4,
+        errors: 2,
+        break_rate: 14.29,
+      }),
+    ).toEqual(wilsonInterval(4, 28));
+    expect(wilsonInterval(5, 10)).toEqual({ lower: 23.66, upper: 76.34 });
+    expect(wilsonInterval(0, 0)).toBeNull();
+  });
+
+  it("reads Wilson fields added to the API v1 summary", () => {
+    expect(
+      readConfidenceInterval({
+        tests: 30,
+        failed: 4,
+        errors: 2,
+        break_rate: 14.29,
+        ci_low: 5.91,
+        ci_high: 30.99,
+      }),
+    ).toEqual({ lower: 5.91, upper: 30.99 });
+  });
+
+  it("marks the lowest-rate model robust only when its Wilson interval is separate", () => {
+    const makeComparedCards = (
+      first: [number, number],
+      second: [number, number],
+    ) =>
+      makeModelCards(
+        {
+          ...summary,
+          overall: {
+            "model-a": {
+              tests: 20,
+              failed: 2,
+              errors: 0,
+              break_rate: 10,
+              ci_low: first[0],
+              ci_high: first[1],
+            },
+            "model-b": {
+              tests: 20,
+              failed: 6,
+              errors: 0,
+              break_rate: 30,
+              ci_low: second[0],
+              ci_high: second[1],
+            },
+          },
+        },
+        models,
+        {},
+      );
+
+    expect(
+      getStatisticallyMostRobustModel(makeComparedCards([3, 15], [20, 42]))
+        ?.modelId,
+    ).toBe("model-a");
+    expect(
+      getStatisticallyMostRobustModel(makeComparedCards([3, 22], [20, 42])),
+    ).toBeNull();
+  });
+
+  it("classifies heatmap samples and groups error reasons", () => {
+    expect(isLowSampleSize(7)).toBe(true);
+    expect(isLowSampleSize(8)).toBe(false);
+    expect(
+      countErrorReasons([
+        " Provider timed out ",
+        "Provider   timed out",
+        "Invalid API key",
+      ]),
+    ).toEqual([
+      { reason: "Provider timed out", count: 2 },
+      { reason: "Invalid API key", count: 1 },
+    ]);
   });
 
   it("applies the green, amber, and red resilience thresholds", () => {
@@ -187,6 +275,6 @@ describe("results view model", () => {
         errors: 0,
         break_rate: 20,
       }),
-    ).toBeNull();
+    ).toEqual(wilsonInterval(2, 10));
   });
 });
