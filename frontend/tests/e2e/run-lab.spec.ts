@@ -24,14 +24,17 @@ test("demo preset submits a mock stress test and opens the live run", async ({
   await expect(
     page.getByRole("checkbox", { name: /code-mixed/i }),
   ).toBeChecked();
-  await expect(page.getByText(/40 tests × 2 models/i)).toBeVisible();
-  await expect(page.getByText(/80 calls/)).toBeVisible();
+  await expect(
+    page.getByText(/40 cases split across 2 models \(20 each\)/i),
+  ).toBeVisible();
+  await expect(page.getByText(/40 calls/i)).toBeVisible();
 
   await page.getByRole("button", { name: /start stress test/i }).click();
   await expect(page).toHaveURL(/\/runs\/run_mock_/);
   await expect(
     page.getByRole("heading", { name: /stress test in progress/i }),
   ).toBeVisible();
+  await expect(page.getByText(/\d+\/20 - \d+%/).first()).toBeVisible();
 });
 
 test("360px layout exposes mobile navigation and the Hindi toggle", async ({

@@ -17,7 +17,8 @@ import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast-provider";
-import { getRunSummary, listRuns, replayRun } from "@/lib/api";
+import { getRun, getRunSummary, listRuns, replayRun } from "@/lib/api";
+import { formatBatchDistribution, getModelTotals } from "@/lib/results";
 import type { TranslationKey } from "@/lib/i18n";
 import type { RunListItem, RunStatus } from "@/lib/types";
 
@@ -42,8 +43,11 @@ const domainTranslation: Record<RunListItem["domain"], TranslationKey> = {
 export default function HistoryPage() {
   const router = useRouter();
   const { notify } = useToast();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const [runs, setRuns] = useState<RunListItem[]>([]);
+  const [modelTotalsByRun, setModelTotalsByRun] = useState<
+    Record<string, Record<string, number>>
+  >({});
   const [worstRates, setWorstRates] = useState<Record<string, number>>({});
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<RunFilter>("all");
@@ -58,6 +62,16 @@ export default function HistoryPage() {
     try {
       const loadedRuns = await listRuns();
       setRuns(loadedRuns);
+      const distributions: Record<
+        string,
+        Record<string, number>
+      > = Object.fromEntries(
+        loadedRuns.map((run) => [
+          run.id,
+          getModelTotals(run.batch_size, run.models),
+        ]),
+      );
+      setModelTotalsByRun(distributions);
       setLoading(false);
 
       const rates: Record<string, number> = {};
@@ -67,16 +81,31 @@ export default function HistoryPage() {
         while (nextIndex < loadedRuns.length) {
           const run = loadedRuns[nextIndex];
           nextIndex += 1;
-          try {
-            const summary = await getRunSummary(run.id);
+          const [detailResult, summaryResult] = await Promise.allSettled([
+            getRun(run.id),
+            getRunSummary(run.id),
+          ]);
+          if (detailResult.status === "fulfilled") {
+            const detail = detailResult.value;
+            distributions[run.id] = getModelTotals(
+              detail.config.split_mode === "all"
+                ? detail.config.batch_size
+                : detail.progress.total,
+              detail.config.models,
+              detail.progress.per_model_total,
+              detail.config.split_mode,
+            );
+          }
+          if (summaryResult.status === "rejected") {
+            hadSummaryErrors = true;
+          } else {
+            const summary = summaryResult.value;
             const modelSummaries = Object.values(summary.overall);
             if (modelSummaries.length > 0) {
               rates[run.id] = Math.max(
                 ...modelSummaries.map((model) => model.break_rate),
               );
             }
-          } catch {
-            hadSummaryErrors = true;
           }
         }
       };
@@ -84,6 +113,7 @@ export default function HistoryPage() {
       await Promise.all(
         Array.from({ length: Math.min(3, loadedRuns.length) }, () => worker()),
       );
+      setModelTotalsByRun(distributions);
       setWorstRates(rates);
       if (hadSummaryErrors) notify(t("summaryLoadFailed"), "failure");
     } catch (cause) {
@@ -263,6 +293,15 @@ export default function HistoryPage() {
                   <dt className="text-xs text-muted">{t("summaryBatch")}</dt>
                   <dd className="mt-1 text-ink">
                     {run.batch_size} {t("tests")}
+                  </dd>
+                  <dd className="mt-1 text-xs text-muted">
+                    {formatBatchDistribution(
+                      run.batch_size,
+                      run.models,
+                      modelTotalsByRun[run.id] ??
+                        getModelTotals(run.batch_size, run.models),
+                      language,
+                    )}
                   </dd>
                 </div>
                 <div className="min-w-0">
