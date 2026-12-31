@@ -144,14 +144,15 @@ export default function GuidedDemo() {
   const sceneIndex = ["setup", "live", "results", "patch"].indexOf(scene);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Badge tone="brand">Offline · fixture replay</Badge>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-            Guided Demo
+          <h1 className="mt-4 text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl lg:text-6xl">
+            Break it.
+            <span className="block text-brand">Then prove the fix.</span>
           </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+          <p className="mt-4 max-w-2xl text-sm leading-6 text-muted sm:text-base">
             A timed walkthrough of one reproducible BHED run—from setup to
             measured patch—without a backend or network connection.
           </p>
@@ -170,12 +171,15 @@ export default function GuidedDemo() {
         </div>
       </header>
 
-      <nav aria-label="Guided demo steps" className="grid grid-cols-4 gap-2">
+      <nav
+        aria-label="Guided demo steps"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      >
         {(["setup", "live", "results", "patch"] as const).map((item, index) => (
           <div
             key={item}
             aria-current={sceneIndex === index ? "step" : undefined}
-            className={`rounded-xl border px-3 py-2 text-center text-xs font-semibold capitalize sm:px-4 sm:py-3 ${
+            className={`rounded-card border px-3 py-3 text-left text-xs font-semibold capitalize transition-colors motion-reduce:transition-none sm:px-4 sm:py-4 ${
               sceneIndex === index
                 ? "border-brand/50 bg-brand/10 text-brand"
                 : sceneIndex > index
@@ -193,11 +197,11 @@ export default function GuidedDemo() {
 
       <aside
         aria-live="polite"
-        className="flex gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3"
+        className="flex gap-3 rounded-card border border-brand/30 bg-brand/5 px-4 py-4"
       >
         <span
           aria-hidden="true"
-          className="grid size-7 shrink-0 place-items-center rounded-full bg-brand text-xs font-black text-slate-950"
+          className="grid size-7 shrink-0 place-items-center rounded-full bg-brand text-xs font-black text-on-brand"
         >
           i
         </span>
@@ -210,12 +214,14 @@ export default function GuidedDemo() {
       </aside>
 
       {scene === "setup" && (
-        <Card className="space-y-6 p-5 sm:p-7">
+        <Card className="space-y-7 p-5 sm:p-8">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
               01 · Configure
             </p>
-            <h2 className="mt-1 text-xl font-semibold">Fixture run setup</h2>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+              Fixture run setup
+            </h2>
             <p className="mt-2 text-sm text-muted">
               This frozen configuration drives every scene in this replay.
             </p>
@@ -242,13 +248,13 @@ export default function GuidedDemo() {
       )}
 
       {scene === "live" && (
-        <Card className="space-y-6 p-5 sm:p-7">
+        <Card className="space-y-7 p-5 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
                 02 · Live run
               </p>
-              <h2 className="mt-1 text-xl font-semibold">
+              <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
                 {livePhases[livePhase].label}
               </h2>
             </div>
@@ -265,7 +271,7 @@ export default function GuidedDemo() {
             )}
           >
             <div
-              className="h-full rounded-full bg-brand transition-[width] duration-700 ease-out"
+              className="h-full rounded-full bg-brand transition-[width] duration-700 ease-out motion-reduce:transition-none"
               style={{
                 width: `${((livePhase + 1) / livePhases.length) * 100}%`,
               }}
@@ -275,7 +281,7 @@ export default function GuidedDemo() {
             {livePhases.map((phase, index) => (
               <li
                 key={phase.label}
-                className={`rounded-xl border p-4 ${
+                className={`rounded-card border p-4 transition-colors motion-reduce:transition-none ${
                   index < livePhase
                     ? "border-verified/30 bg-verified/5"
                     : index === livePhase
@@ -305,10 +311,10 @@ export default function GuidedDemo() {
         <section className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
                 03 · Results
               </p>
-              <h2 className="mt-1 text-xl font-semibold">
+              <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
                 Stress test findings
               </h2>
             </div>
@@ -316,25 +322,41 @@ export default function GuidedDemo() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {modelCards.map((model) => (
-              <Card key={model.modelId} className="p-5">
-                <p className="text-sm font-semibold">{model.label}</p>
-                <p className="mt-2 font-mono text-4xl font-bold text-ink">
+              <Card
+                key={model.modelId}
+                className="relative overflow-hidden p-5 sm:p-6"
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 w-1"
+                  style={{ backgroundColor: model.color }}
+                />
+                <p className="pl-2 text-sm font-semibold">{model.label}</p>
+                <p className="mt-3 pl-2 font-mono text-5xl font-bold tracking-tight text-ink">
                   {formatRate(model.summary.break_rate)}
                 </p>
-                <p className="mt-1 text-xs text-muted">
+                <p className="mt-2 pl-2 text-xs text-muted">
                   {model.summary.failed} failed · {model.summary.errors} errors
                   excluded
                 </p>
               </Card>
             ))}
           </div>
-          <Card className="space-y-2 p-5">
-            <h3 className="text-sm font-semibold">Break-rate by attack type</h3>
+          <Card className="space-y-3 p-5 sm:p-6">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+              Attack profile
+            </p>
+            <h3 className="text-xl font-semibold tracking-tight">
+              Break-rate by attack type
+            </h3>
             <BreakRateChart data={chartData} models={chartModels} />
           </Card>
           <div className="grid gap-3 md:grid-cols-3">
             {cases.slice(0, 3).map((item) => (
-              <Card key={item.case_id} className="space-y-3 p-4">
+              <Card
+                key={item.case_id}
+                className="space-y-3 p-4 transition-colors hover:border-brand/35 motion-reduce:transition-none sm:p-5"
+              >
                 <div className="flex flex-wrap gap-2">
                   <Badge tone="brand">
                     {titleCase(labelAttackType(item.attack_type))}
@@ -391,7 +413,7 @@ export default function GuidedDemo() {
                   .reduce((total, stage) => total + stage.durationMs, 0)}
               >
                 <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-700 ease-out"
+                  className="h-full rounded-full bg-brand transition-[width] duration-700 ease-out motion-reduce:transition-none"
                   style={{
                     width: `${
                       (patchStages

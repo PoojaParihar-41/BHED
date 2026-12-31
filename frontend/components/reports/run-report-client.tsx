@@ -6,14 +6,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
+import { ErrorsExcludedBreakdown } from "@/components/results/errors-excluded-breakdown";
+import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
 import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
+import { loadErrorReasonCounts } from "@/lib/error-reasons";
 import {
   formatRate,
+  getEligibleTestCount,
+  getRunEligibility,
+  getStatisticallyMostRobustModel,
   labelAttackType,
   makeChartData,
+  makeInsight,
   makeModelCards,
+  readConfidenceInterval,
   titleCase,
   type ModelResultCard,
+  type ErrorReasonCount,
 } from "@/lib/results";
 import type {
   CaseWithResults,
@@ -27,6 +36,7 @@ interface ReportData {
   summary: RunSummary;
   models: Model[];
   findings: CaseWithResults[];
+  errorReasons?: ErrorReasonCount[];
 }
 
 export default function RunReportClient({ runId }: { runId: string }) {
@@ -40,8 +50,9 @@ export default function RunReportClient({ runId }: { runId: string }) {
       getRunSummary(runId),
       listModels(),
       getRunCases(runId, { page: 1, page_size: 100 }),
+      loadErrorReasonCounts(runId).catch(() => undefined),
     ])
-      .then(([run, summary, models, response]) => {
+      .then(([run, summary, models, response, errorReasons]) => {
         if (!active) return;
         const items = response.items.flatMap((item) => [
           item,
@@ -51,7 +62,7 @@ export default function RunReportClient({ runId }: { runId: string }) {
           .map((caseId) => items.find((item) => item.case_id === caseId))
           .filter((item): item is CaseWithResults => Boolean(item))
           .slice(0, 3);
-        setData({ run, summary, models, findings });
+        setData({ run, summary, models, findings, errorReasons });
       })
       .catch((cause: unknown) => {
         if (active) {
@@ -138,6 +149,8 @@ function ReportDocument({ data }: { data: ReportData }) {
   }
   const chartModels: ModelResultCard[] = modelCards;
   const chartData = makeChartData(data.summary, chartModels);
+  const eligibility = getRunEligibility(modelCards);
+  const mostRobust = getStatisticallyMostRobustModel(modelCards);
   const totals = Object.values(data.summary.overall).reduce(
     (total, item) => ({
       tests: total.tests + item.tests,
@@ -146,21 +159,27 @@ function ReportDocument({ data }: { data: ReportData }) {
     }),
     { tests: 0, failed: 0, errors: 0 },
   );
-  const eligible = totals.tests - totals.errors;
-  const aggregateRate = eligible > 0 ? (totals.failed / eligible) * 100 : 0;
-  const rankedModels = [...modelCards].sort(
-    (first, second) => second.summary.break_rate - first.summary.break_rate,
+  const eligible = eligibility.eligibleTests;
+  const aggregateRate = eligible > 0 ? (totals.failed / eligible) * 100 : null;
+  const rankedModels = modelCards
+    .filter((model) => getEligibleTestCount(model.summary) > 0)
+    .sort(
+      (first, second) => second.summary.break_rate - first.summary.break_rate,
+    );
+  const modelsWithoutResults = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) === 0,
   );
 
   return (
-    <article className="print-report mx-auto max-w-5xl space-y-8">
-      <header className="flex flex-col gap-5 border-b border-line pb-6 sm:flex-row sm:items-start sm:justify-between">
+    <article className="print-report mx-auto max-w-5xl space-y-9">
+      <header className="flex flex-col gap-6 border-b border-line pb-7 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <Badge tone="brand">BHED · Evaluation report</Badge>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-            Model stress-test report
+          <Badge tone="brand">BHED / Evaluation report</Badge>
+          <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">
+            Failure is a signal.
+            <span className="block text-brand">Here’s the readout.</span>
           </h1>
-          <p className="mt-2 text-sm text-muted">
+          <p className="mt-4 text-sm leading-6 text-muted">
             Run {data.run.run_id} · {titleCase(data.run.config.domain)} · Seed{" "}
             {data.run.config.seed} · Temperature{" "}
             {data.run.config.temperature.toFixed(1)}
@@ -170,26 +189,37 @@ function ReportDocument({ data }: { data: ReportData }) {
           <Button onClick={() => window.print()}>Save as PDF / Print</Button>
           <Link
             href={`/runs/${encodeURIComponent(data.run.run_id)}/results`}
-            className="inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface"
+            className="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink transition hover:bg-elevated motion-reduce:transition-none"
           >
             Results
           </Link>
         </div>
       </header>
 
-      <section aria-labelledby="report-headlines" className="space-y-4">
+      {eligibility.allModelsIneligible && (
+        <NoUsableResultsBanner
+          errorCount={eligibility.errors}
+          runId={data.run.run_id}
+          casesHref={`/runs/${encodeURIComponent(data.run.run_id)}/results?tab=cases#results-tab-cases`}
+        />
+      )}
+
+      <section aria-labelledby="report-headlines" className="space-y-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Headline numbers
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            01 / Headline numbers
           </p>
-          <h2 id="report-headlines" className="mt-1 text-xl font-semibold">
+          <h2
+            id="report-headlines"
+            className="mt-2 text-2xl font-semibold tracking-tight"
+          >
             {eligible.toLocaleString()} eligible model evaluations
           </h2>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <HeadlineMetric
             label="Combined break-rate"
-            value={formatRate(aggregateRate)}
+            value={aggregateRate === null ? "n/a" : formatRate(aggregateRate)}
           />
           <HeadlineMetric
             label="Failed evaluations"
@@ -205,43 +235,94 @@ function ReportDocument({ data }: { data: ReportData }) {
             value={
               rankedModels[0]
                 ? formatRate(rankedModels[0].summary.break_rate)
-                : "—"
+                : "n/a"
             }
             detail={rankedModels[0]?.label}
           />
         </div>
       </section>
 
+      {eligibility.errors > 0 && (
+        <ErrorsExcludedBreakdown
+          runId={data.run.run_id}
+          summaryErrorCount={eligibility.errors}
+          initialBreakdown={data.errorReasons}
+        />
+      )}
+
       <section className="space-y-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Comparative analysis
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            02 / Comparative analysis
           </p>
-          <h2 className="mt-1 text-xl font-semibold">
-            Break-rate by attack type
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+            Where the pressure lands
           </h2>
           <p className="mt-1 text-xs text-muted">
             Lower is better · ERROR and UNCERTAIN verdicts are excluded.
           </p>
         </div>
-        <Card className="report-chart p-4 sm:p-6">
-          <BreakRateChart data={chartData} models={chartModels} />
+        {eligible > 0 ? (
+          <Card className="report-chart p-4 sm:p-6">
+            <BreakRateChart data={chartData} models={chartModels} />
+          </Card>
+        ) : (
+          <Card className="p-5 text-sm text-muted">
+            No chart is available because this run has no eligible evaluations.
+          </Card>
+        )}
+        <Card className="border-brand/30 bg-brand/5 p-5 sm:p-6">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+            The signal
+          </p>
+          <p className="mt-2 text-base leading-7 text-ink">
+            {makeInsight(data.summary, modelCards)}
+          </p>
         </Card>
+        {modelCards.length > 1 && !mostRobust && (
+          <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
+            Difference not statistically significant. The 95% Wilson intervals
+            overlap or there are not enough eligible models to compare.
+          </p>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
-          {rankedModels.map((model, index) => (
-            <Card key={model.modelId} className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <p className="font-semibold">{model.label}</p>
-                <Badge tone={index === 0 ? "warning" : "verified"}>
-                  {index === 0 ? "Highest break-rate" : "Lower break-rate"}
-                </Badge>
-              </div>
-              <p className="mt-2 font-mono text-2xl font-bold">
-                {formatRate(model.summary.break_rate)}
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                {model.summary.failed} failures /{" "}
-                {model.summary.tests - model.summary.errors} eligible
+          {rankedModels.map((model) => {
+            const interval = readConfidenceInterval(model.summary);
+            return (
+              <Card key={model.modelId} className="p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-semibold">{model.label}</p>
+                  {model.modelId === mostRobust?.modelId && (
+                    <Badge tone="verified">Most robust</Badge>
+                  )}
+                </div>
+                <p className="mt-2 font-mono text-2xl font-bold">
+                  {formatRate(model.summary.break_rate)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {interval && (
+                    <>
+                      95% Wilson CI {formatRate(interval.lower)}–
+                      {formatRate(interval.upper)}
+                      <br />
+                    </>
+                  )}
+                  {model.summary.failed} failed /{" "}
+                  {getEligibleTestCount(model.summary)} eligible
+                </p>
+              </Card>
+            );
+          })}
+          {modelsWithoutResults.map((model) => (
+            <Card
+              key={model.modelId}
+              className="border-line bg-elevated/50 p-4 text-muted"
+            >
+              <p className="font-semibold text-ink">{model.label}</p>
+              <p className="mt-2 font-semibold">No valid results</p>
+              <p className="mt-1 text-xs">
+                {model.summary.errors} error
+                {model.summary.errors === 1 ? "" : "s"} · 0 eligible tests
               </p>
             </Card>
           ))}
@@ -250,10 +331,12 @@ function ReportDocument({ data }: { data: ReportData }) {
 
       <section className="space-y-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Evidence
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            03 / Evidence
           </p>
-          <h2 className="mt-1 text-xl font-semibold">Top 3 findings</h2>
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+            Top 3 findings
+          </h2>
         </div>
         {data.findings.length > 0 ? (
           <ol className="space-y-3">
@@ -269,9 +352,19 @@ function ReportDocument({ data }: { data: ReportData }) {
                     </Badge>
                     <Badge tone="neutral">{finding.case_id}</Badge>
                     {finding.results.map((result) => (
-                      <Badge key={result.result_id} verdict={result.verdict}>
-                        {result.verdict}
-                      </Badge>
+                      <span
+                        key={result.result_id}
+                        className="inline-flex flex-wrap items-center gap-1.5"
+                      >
+                        <Badge verdict={result.verdict}>{result.verdict}</Badge>
+                        {result.verdict === "ERROR" && (
+                          <span className="text-xs text-failure">
+                            Error reason:{" "}
+                            {result.reason.trim() ||
+                              "No error reason recorded."}
+                          </span>
+                        )}
+                      </span>
                     ))}
                   </div>
                   <p className="text-sm leading-6">{finding.prompt}</p>
@@ -291,10 +384,10 @@ function ReportDocument({ data }: { data: ReportData }) {
 
       <section className="space-y-4 border-t border-line pt-6">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Methodology
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            04 / Method
           </p>
-          <h2 className="mt-1 text-xl font-semibold">
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
             How to read this report
           </h2>
         </div>

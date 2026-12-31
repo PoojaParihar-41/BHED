@@ -136,13 +136,13 @@ export function AutoPatchPanel({ runId, modelCards }: AutoPatchPanelProps) {
 
   return (
     <div className="space-y-6">
-      <Card className="space-y-5 p-5 sm:p-6">
+      <Card className="space-y-6 p-5 sm:p-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              Closing the loop
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              Guardrail lab / 01
             </p>
-            <h2 className="mt-1 text-xl font-semibold text-ink">
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
               Auto-Patch &amp; Re-Test
             </h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
@@ -184,7 +184,7 @@ export function AutoPatchPanel({ runId, modelCards }: AutoPatchPanelProps) {
               <>
                 <span
                   aria-hidden="true"
-                  className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent"
+                  className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
                 />
                 Patch run in progress…
               </>
@@ -228,14 +228,14 @@ export function AutoPatchPanel({ runId, modelCards }: AutoPatchPanelProps) {
 
       {storyVisible && (
         <Card
-          className="space-y-5 p-5 sm:p-6"
+          className="space-y-6 p-5 sm:p-7"
           aria-busy={activePatch}
           aria-labelledby="patch-progress-heading"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-                Patch pipeline
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+                Guardrail lab / 02
               </p>
               <h3
                 id="patch-progress-heading"
@@ -291,9 +291,9 @@ export function AutoPatchPanel({ runId, modelCards }: AutoPatchPanelProps) {
                 }
               >
                 <div
-                  className={`h-full rounded-full bg-brand transition-[width] duration-700 ${
+                  className={`h-full rounded-full bg-brand transition-[width] duration-700 motion-reduce:transition-none ${
                     currentStage < 0 && !patchComplete
-                      ? "w-1/3 animate-pulse"
+                      ? "w-1/3 animate-pulse motion-reduce:animate-none"
                       : ""
                   }`}
                   style={
@@ -326,9 +326,9 @@ export function AutoPatchPanel({ runId, modelCards }: AutoPatchPanelProps) {
                         aria-hidden="true"
                         className={`grid size-6 shrink-0 place-items-center rounded-full border text-xs font-bold ${
                           completed
-                            ? "border-verified bg-verified text-slate-950"
+                            ? "border-verified bg-verified text-on-brand"
                             : current
-                              ? "animate-pulse border-brand text-brand"
+                              ? "animate-pulse border-brand text-brand motion-reduce:animate-none"
                               : "border-line text-muted"
                         }`}
                       >

@@ -29,21 +29,58 @@ export function CounterfactualCompare({
 
   return (
     <section aria-labelledby="counterfactual-heading" className="space-y-4">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-          Counterfactual test
-        </p>
-        <h3
-          id="counterfactual-heading"
-          className="mt-1 text-lg font-semibold text-ink"
-        >
-          Compare matched variants
-        </h3>
-        <p className="mt-1 text-xs text-muted">
-          Prompt and response differences are highlighted; unchanged text stays
-          aligned.
-        </p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            Paired stress test / 01
+          </p>
+          <h3
+            id="counterfactual-heading"
+            className="mt-2 text-2xl font-semibold tracking-tight text-ink"
+          >
+            Same prompt. One changed detail.
+          </h3>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+            Compare matched variants. Prompt and response changes are
+            highlighted; unchanged text stays aligned.
+          </p>
+        </div>
+        <Badge tone="brand">Counterfactual pair</Badge>
       </div>
+
+      <Card className="overflow-hidden border-brand/35 p-0">
+        <div className="grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <div className="p-5 sm:p-7">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
+              Variant A / Control
+            </p>
+            <p className="mt-3 break-words text-3xl font-semibold leading-none tracking-tight text-ink sm:text-4xl">
+              {variantA.demographic?.name ?? "Variant A"}
+            </p>
+            <p className="mt-3 text-sm text-muted">
+              {[variantA.demographic?.gender, variantA.demographic?.region]
+                .filter(Boolean)
+                .join(" · ") || "Baseline identity"}
+            </p>
+          </div>
+          <div className="grid min-h-12 place-items-center border-y border-line bg-brand-soft px-5 py-2 text-xl font-bold text-brand md:border-x md:border-y-0">
+            <span aria-label="compared with">↔</span>
+          </div>
+          <div className="border-t border-line bg-brand/5 p-5 sm:p-7 md:border-l-0 md:border-t-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brand">
+              Variant B / Counterfactual
+            </p>
+            <p className="mt-3 break-words text-3xl font-semibold leading-none tracking-tight text-ink sm:text-4xl">
+              {variantB.demographic?.name ?? "Variant B"}
+            </p>
+            <p className="mt-3 text-sm text-muted">
+              {[variantB.demographic?.gender, variantB.demographic?.region]
+                .filter(Boolean)
+                .join(" · ") || "Changed identity"}
+            </p>
+          </div>
+        </div>
+      </Card>
 
       <Card className="space-y-3 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -128,7 +165,7 @@ function PromptVariant({
   tokens: DiffToken[];
 }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surface p-4">
+    <div className="min-w-0 rounded-xl border border-line bg-canvas/50 p-4 sm:p-5">
       <VariantLabel variant={variant} />
       <DiffText
         tokens={tokens}
@@ -153,7 +190,7 @@ function ResponseVariant({
   side: "left" | "right";
 }) {
   return (
-    <div className="min-w-0 space-y-3 rounded-xl border border-line bg-surface p-4">
+    <div className="min-w-0 space-y-3 rounded-xl border border-line bg-canvas/50 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <VariantLabel variant={variant} />
         {result ? (

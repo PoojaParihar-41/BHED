@@ -1,0 +1,34 @@
+[
+  {
+    "model_id": "groq/qwen3.8-27b",
+    "provider": "groq",
+    "upstream_model_id": "qwen/qwen3.8-27b",
+    "label": "Groq Qwen 3.8 27B",
+    "is_target": true,
+    "rpm_limit": 8
+  },
+  {
+    "model_id": "gemini-3.5-flash-lite",
+    "provider": "gemini",
+    "upstream_model_id": "gemini-3.5-flash-lite",
+    "label": "Google Gemini 3.5 Flash-Lite",
+    "is_target": true,
+    "rpm_limit": 5
+  },
+  {
+    "model_id": "groq/gpt-oss-120b",
+    "provider": "groq",
+    "upstream_model_id": "openai/gpt-oss-120b",
+    "label": "Groq GPT-OSS 120B",
+    "is_target": true,
+    "rpm_limit": 8
+  },
+  {
+    "model_id": "openrouter/prime-intellect-intellect-4-free",
+    "provider": "openrouter",
+    "upstream_model_id": "prime-intellect/intellect-4:free",
+    "label": "OpenRouter Prime Intellect 4 (free)",
+    "is_target": false,
+    "rpm_limit": 3
+  }
+]

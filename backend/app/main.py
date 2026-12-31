@@ -5,12 +5,13 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from pydantic.json_schema import models_json_schema
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api.routes import router
 from .arena.coordinator import RunCoordinator
@@ -96,6 +97,7 @@ def create_app(
             settings,
         )
         application.state.run_coordinator = coordinator
+        await coordinator.resume_incomplete_runs()
         try:
             yield
         finally:
@@ -118,10 +120,10 @@ def create_app(
     )
     application.include_router(router)
 
-    @application.exception_handler(HTTPException)
+    @application.exception_handler(StarletteHTTPException)
     async def http_error_handler(
         request: Request,
-        exc: HTTPException,
+        exc: StarletteHTTPException,
     ) -> JSONResponse:
         del request
         detail = exc.detail

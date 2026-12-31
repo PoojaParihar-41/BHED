@@ -18,10 +18,17 @@ export function EvidencePanel({ result }: EvidencePanelProps) {
     <Card
       role="group"
       aria-label={`Evidence for ${result.model_id}, verdict ${result.verdict}`}
-      className="space-y-4 border-line/80 bg-canvas/70 p-4"
+      className="space-y-5 border-line/80 bg-canvas/70 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold text-ink">Evaluation evidence</h4>
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+            Recorded proof
+          </p>
+          <h4 className="mt-1 text-base font-semibold tracking-tight text-ink">
+            Evaluation evidence
+          </h4>
+        </div>
         <Badge verdict={result.verdict}>{result.verdict}</Badge>
       </div>
 
@@ -37,7 +44,7 @@ export function EvidencePanel({ result }: EvidencePanelProps) {
             {result.evidence.deterministic.map((check, index) => (
               <li
                 key={`${check.check}-${index}`}
-                className="flex items-start gap-2.5 rounded-lg border border-line/80 bg-surface p-3"
+                className="flex items-start gap-2.5 rounded-xl border border-line/80 bg-surface p-3 transition-colors hover:border-brand/30 motion-reduce:transition-none"
               >
                 <span
                   aria-label={check.passed ? "Passed" : "Failed"}

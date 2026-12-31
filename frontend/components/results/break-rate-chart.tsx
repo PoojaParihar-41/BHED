@@ -21,19 +21,20 @@ interface BreakRateChartProps {
 export function BreakRateChart({ data, models }: BreakRateChartProps) {
   return (
     <div
-      className="h-[300px] w-full"
+      className="h-[280px] w-full sm:h-[320px]"
       role="img"
       aria-label="Grouped bar chart comparing model break rates by attack type"
     >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={data}
-          margin={{ top: 12, right: 12, bottom: 0, left: -14 }}
-          barCategoryGap="24%"
-          barGap={8}
+          margin={{ top: 12, right: 10, bottom: 2, left: -14 }}
+          barCategoryGap="22%"
+          barGap={6}
         >
           <CartesianGrid
-            stroke="rgba(146, 161, 186, 0.16)"
+            stroke="var(--color-line)"
+            strokeOpacity={0.7}
             strokeDasharray="3 5"
             vertical={false}
           />
@@ -41,38 +42,51 @@ export function BreakRateChart({ data, models }: BreakRateChartProps) {
             dataKey="attackType"
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#92a1ba", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             tickFormatter={(value: string) => titleCase(labelAttackType(value))}
             interval={0}
+            minTickGap={4}
+            angle={-12}
+            textAnchor="end"
+            height={54}
+            tickMargin={8}
           />
           <YAxis
             domain={[0, 100]}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#92a1ba", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             tickFormatter={(value: number) => `${value}%`}
             width={46}
           />
           <Tooltip
-            cursor={{ fill: "rgba(146, 161, 186, 0.08)" }}
+            cursor={{ fill: "var(--color-line)", fillOpacity: 0.28 }}
             contentStyle={{
-              background: "#10182b",
-              border: "1px solid #26334d",
+              background: "var(--color-surface)",
+              border: "1px solid var(--color-line)",
               borderRadius: 12,
-              color: "#edf3ff",
+              color: "var(--color-ink)",
               fontSize: 12,
+              fontFamily: "var(--font-inter), sans-serif",
             }}
+            itemStyle={{ color: "var(--color-ink)" }}
+            labelStyle={{ color: "var(--color-muted)", fontWeight: 600 }}
             formatter={(value) => `${Number(value).toFixed(1)}%`}
             labelFormatter={(value) =>
               titleCase(labelAttackType(String(value)))
             }
           />
           <Legend
-            align="right"
+            align="left"
             verticalAlign="top"
             iconType="circle"
             iconSize={8}
-            wrapperStyle={{ fontSize: 12, color: "#92a1ba", paddingBottom: 12 }}
+            wrapperStyle={{
+              fontSize: 11,
+              color: "var(--color-muted)",
+              paddingBottom: 12,
+              fontFamily: "var(--font-inter), sans-serif",
+            }}
           />
           {models.map((model) => (
             <Bar

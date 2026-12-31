@@ -66,6 +66,8 @@ export interface OverallModelSummary {
   failed: number;
   errors: number;
   break_rate: number;
+  ci_low?: number;
+  ci_high?: number;
 }
 
 export interface AttackTypeSummary {

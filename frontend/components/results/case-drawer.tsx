@@ -82,7 +82,7 @@ export function CaseDrawer({
         type="button"
         aria-label="Close case proof"
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-slate-950/70 backdrop-blur-sm"
+        className="absolute inset-0 cursor-default bg-canvas/80 backdrop-blur-sm"
       />
       <aside
         ref={drawerRef}
@@ -91,7 +91,7 @@ export function CaseDrawer({
         aria-labelledby="case-proof-title"
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className="relative z-10 h-full w-full max-w-4xl overflow-y-auto border-l border-line bg-surface p-5 shadow-2xl outline-none sm:p-7"
+        className="relative z-10 h-full w-full max-w-5xl overflow-y-auto border-l border-line bg-surface p-5 shadow-2xl outline-none sm:p-7"
       >
         <header className="sticky top-0 z-10 -mx-5 -mt-5 mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-line bg-surface/95 px-5 py-4 backdrop-blur sm:-mx-7 sm:-mt-7 sm:px-7">
           <div className="min-w-0">
@@ -100,7 +100,7 @@ export function CaseDrawer({
             </p>
             <h2
               id="case-proof-title"
-              className="mt-1 break-all font-mono text-lg font-semibold text-ink"
+              className="mt-2 break-all font-mono text-lg font-semibold text-ink sm:text-xl"
             >
               {item.case_id}
             </h2>
@@ -180,14 +180,14 @@ export function CaseDrawer({
             </section>
           )}
 
-          <section aria-labelledby="case-context-heading" className="space-y-3">
+          <section aria-labelledby="case-context-heading" className="space-y-4">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                 Case context
               </p>
               <h3
                 id="case-context-heading"
-                className="mt-1 text-base font-semibold text-ink"
+                className="mt-2 text-lg font-semibold tracking-tight text-ink"
               >
                 Prompt and grading standard
               </h3>
@@ -202,12 +202,12 @@ export function CaseDrawer({
                 <p
                   lang={contentLanguage(variantA.language)}
                   dir="auto"
-                  className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink"
+                  className="mt-3 whitespace-pre-wrap border-l-2 border-brand/60 pl-4 text-base leading-7 text-ink"
                 >
                   {variantA.prompt}
                 </p>
               </div>
-              <div className="grid gap-3 border-t border-line pt-4 md:grid-cols-2">
+              <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-2">
                 <ContextBlock
                   label="Expected behavior"
                   value={variantA.expected_behavior}

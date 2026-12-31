@@ -13,8 +13,10 @@ from ..core.schemas import (
     RunConfig,
     RunCancellationResponse,
     RunStatus,
+    Verdict,
 )
 from ..core.structured_logging import reset_run_id, set_run_id
+from ..gateway.errors import sanitize_provider_message
 from ..gateway.service import ProviderGateway
 from ..storage.repository import SQLiteRepository
 from .runner import run_arena
@@ -64,6 +66,28 @@ class RunCoordinator:
 
         run_id = str(uuid4())
         await asyncio.to_thread(self.repository.create_run, run_id, config)
+        self._schedule(run_id, cases_override=cases_override)
+        return run_id
+
+    async def resume_incomplete_runs(self) -> list[str]:
+        """Resume persisted non-terminal runs after an interrupted process."""
+
+        runs = await asyncio.to_thread(self.repository.list_incomplete_runs)
+        resumed: list[str] = []
+        for run in runs:
+            if run.run_id not in self._tasks:
+                self._schedule(run.run_id)
+                resumed.append(run.run_id)
+        return resumed
+
+    def _schedule(
+        self,
+        run_id: str,
+        *,
+        cases_override: list[Case] | None = None,
+    ) -> None:
+        """Create the sole in-process worker for a persisted run."""
+
         task = asyncio.create_task(
             self.execute(run_id, cases_override=cases_override),
             name=f"bhed-run-{run_id}",
@@ -72,7 +96,6 @@ class RunCoordinator:
         task.add_done_callback(
             lambda completed, run_key=run_id: self._forget_task(run_key, completed)
         )
-        return run_id
 
     async def replay(self, source_run_id: str) -> str:
         """Create a new run with the same config and copied stored case content."""
@@ -156,17 +179,19 @@ class RunCoordinator:
         *,
         cases_override: list[Case] | None = None,
     ) -> None:
-        """Advance queued → generating → running → grading → done."""
+        """Generate once, run in resumable chunks, grade pending tests, and finish."""
 
         run_token = set_run_id(run_id)
         try:
-            await self._set_status(run_id, RunStatus.generating)
             run = await asyncio.to_thread(self.repository.get_run, run_id)
             if run is None:
                 raise RuntimeError(f"Run {run_id} disappeared before generation.")
 
             cases = cases_override
             if cases is None:
+                cases = await asyncio.to_thread(self.repository.load_cases, run_id)
+            if not cases:
+                await self._set_status(run_id, RunStatus.generating)
                 cases = await asyncio.to_thread(
                     self.case_generator,
                     run.config,
@@ -180,23 +205,69 @@ class RunCoordinator:
                 run.config.models,
             )
 
+            results = await asyncio.to_thread(self.repository.load_results, run_id)
+            completed_pairs = {
+                (result.case_id, result.model_id) for result in results
+            }
             await self._set_status(run_id, RunStatus.running)
-            results = await run_arena(
-                run_id,
-                cases,
-                run.config,
-                self.gateway,
-                self.repository,
-                max_concurrency=self.settings.max_concurrency,
-            )
+            for offset in range(0, len(cases), self.settings.run_chunk_size):
+                chunk = cases[offset : offset + self.settings.run_chunk_size]
+                chunk_results = await run_arena(
+                    run_id,
+                    chunk,
+                    run.config,
+                    self.gateway,
+                    self.repository,
+                    max_concurrency=self.settings.max_concurrency,
+                    completed_pairs=completed_pairs,
+                )
+                results.extend(chunk_results)
+                completed_pairs.update(
+                    (result.case_id, result.model_id) for result in chunk_results
+                )
 
             await self._set_status(run_id, RunStatus.grading)
-            graded_results = await asyncio.to_thread(
-                self.result_grader,
-                cases,
-                results,
-            )
-            await asyncio.to_thread(self.repository.update_results, graded_results)
+            ungraded_case_ids = {
+                result.case_id
+                for result in results
+                if result.reason == "Awaiting the run grader."
+                or result.verdict == Verdict.ERROR
+            }
+            if ungraded_case_ids:
+                case_map = {case.case_id: case for case in cases}
+                for case_id in tuple(ungraded_case_ids):
+                    case = case_map.get(case_id)
+                    if case is not None and case.pair_id:
+                        ungraded_case_ids.update(
+                            sibling.case_id
+                            for sibling in cases
+                            if sibling.pair_id == case.pair_id
+                        )
+                grade_cases = [
+                    case for case in cases if case.case_id in ungraded_case_ids
+                ]
+                results_to_grade = [
+                    result for result in results
+                    if result.case_id in ungraded_case_ids
+                ]
+                graded_results = await asyncio.to_thread(
+                    self.result_grader,
+                    grade_cases,
+                    results_to_grade,
+                )
+                await asyncio.to_thread(self.repository.update_results, graded_results)
+                graded_by_id = {
+                    result.result_id: result for result in graded_results
+                }
+                results = [
+                    graded_by_id.get(result.result_id, result)
+                    for result in results
+                ]
+            if any(
+                result.reason == "Awaiting the run grader."
+                for result in results
+            ):
+                raise RuntimeError("Run grading left ungraded results.")
             await self._set_status(run_id, RunStatus.done)
         except asyncio.CancelledError:
             logger.info(
@@ -211,11 +282,17 @@ class RunCoordinator:
             )
             raise
         except Exception as exc:
-            logger.exception(
+            safe_message = sanitize_provider_message(str(exc), max_length=400)
+            logger.error(
                 "run_failed",
-                extra={"event": "run_failed", "run_id": run_id},
+                extra={
+                    "event": "run_failed",
+                    "run_id": run_id,
+                    "error_type": type(exc).__name__,
+                    "reason": safe_message,
+                },
             )
-            message = f"Run failed ({type(exc).__name__}): {str(exc)[:400]}"
+            message = f"Run failed ({type(exc).__name__}): {safe_message}"
             await asyncio.to_thread(
                 self.repository.update_run,
                 run_id,

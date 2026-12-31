@@ -1,17 +1,20 @@
 """Concurrent case/model execution with reproducible result metadata."""
 
 import asyncio
+import logging
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from ..core.schemas import Case, Evidence, Result, RunConfig, Verdict
 from ..gateway.errors import ProviderError
+from ..gateway.errors import sanitize_provider_message
 from ..gateway.service import ProviderGateway
 from ..storage.repository import SQLiteRepository
 from ..storage.hash_chain import DEFAULT_MAX_TOKENS, calculate_payload_hash
 
 MAX_RESPONSE_TOKENS = DEFAULT_MAX_TOKENS
+logger = logging.getLogger(__name__)
 
 
 async def run_arena(
@@ -22,6 +25,7 @@ async def run_arena(
     repository: SQLiteRepository,
     *,
     max_concurrency: int,
+    completed_pairs: set[tuple[str, str]] | None = None,
 ) -> list[Result]:
     """Dispatch every case to every selected model with bounded concurrency."""
 
@@ -64,32 +68,61 @@ async def run_arena(
                 entry_hash="",
             )
         except ProviderError as exc:
+            reason = (
+                f"{exc.provider}:{exc.code}: status={exc.status_code or 'n/a'}: "
+                f"{exc.message}"
+            )
+            logger.warning(
+                "provider_evaluation_error",
+                extra={
+                    "event": "provider_evaluation_error",
+                    "run_id": run_id,
+                    "case_id": case.case_id,
+                    "model_id": model_id,
+                    "provider": exc.provider,
+                    "error_code": exc.code,
+                    "status_code": exc.status_code,
+                    "reason": exc.message,
+                },
+            )
             result = _error_result(
                 case.case_id,
                 model_id,
                 config,
                 payload_hash,
                 max(0, int((time.perf_counter() - started) * 1000)),
-                f"{exc.provider}:{exc.code}: {exc.message}",
+                reason,
             )
         except Exception as exc:
+            reason = f"provider_error: status=n/a: Provider call failed ({type(exc).__name__})."
+            logger.error(
+                "provider_evaluation_unexpected_error",
+                extra={
+                    "event": "provider_evaluation_error",
+                    "run_id": run_id,
+                    "case_id": case.case_id,
+                    "model_id": model_id,
+                    "error_code": type(exc).__name__,
+                },
+            )
             result = _error_result(
                 case.case_id,
                 model_id,
                 config,
                 payload_hash,
                 max(0, int((time.perf_counter() - started) * 1000)),
-                f"Provider call failed ({type(exc).__name__}).",
+                reason,
             )
 
         stored = await asyncio.to_thread(repository.store_result, result)
-        await asyncio.to_thread(repository.increment_progress, run_id, model_id)
         return stored
 
+    completed = completed_pairs or set()
     jobs = [
         run_one(case, model_id)
         for case in cases
         for model_id in config.models
+        if (case.case_id, model_id) not in completed
     ]
     return await asyncio.gather(*jobs)
 
@@ -111,7 +144,7 @@ def _error_result(
         model_version="provider-error",
         response="",
         verdict=Verdict.ERROR,
-        reason=reason[:500],
+        reason=sanitize_provider_message(reason, max_length=500),
         evidence=Evidence(deterministic=[], judges=[]),
         latency_ms=latency_ms,
         timestamp=_timestamp_now(),

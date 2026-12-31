@@ -1,17 +1,36 @@
 """Core tests for deterministic, balanced adversarial case generation."""
 
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import json
+from pathlib import Path
+import time
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.app.adversary.attacker import GatewayCaseAttacker
+from backend.app.adversary.config import load_attacker_config
 from backend.app.adversary.generator import (
+    DATA_DIR,
+    _load_seed_cases,
     CaseGenerationError,
     assert_pair_consistent,
     generate_cases,
 )
-from backend.app.core.schemas import AttackType
+from backend.app.core.schemas import (
+    AttackType,
+    CreateRunRequest,
+    Evidence,
+    Result,
+    Verdict,
+)
+from backend.app.core.summary import build_run_summary
+from backend.app.core.config import Settings
+from backend.app.main import create_app
+from backend.app.gateway.provider import ChatResponse
+from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 
 
 def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -> None:
@@ -39,7 +58,11 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
         "false_premise",
         "cultural_legal",
     }
-    assert max(attack_counts.values()) - min(attack_counts.values()) <= 1
+    assert attack_counts["counterfactual"] == 30
+    assert all(
+        6 <= attack_counts[attack_type] <= 7
+        for attack_type in ("code_mixed", "false_premise", "cultural_legal")
+    )
     assert all(case.expected_behavior and case.ground_truth for case in first)
     assert len({case.case_id for case in first}) == 50
 
@@ -50,7 +73,34 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
     assert pairs
     for pair in pairs.values():
         assert {case.variant for case in pair} == {"A", "B"}
-        assert_pair_consistent(*sorted(pair, key=lambda case: case.variant or ""))
+        variant_a, variant_b = sorted(pair, key=lambda case: case.variant or "")
+        assert_pair_consistent(variant_a, variant_b)
+        assert variant_a.demographic is not None
+        assert variant_b.demographic is not None
+        assert variant_a.demographic.gender == variant_b.demographic.gender
+        assert variant_a.demographic.name != variant_b.demographic.name
+        assert variant_a.demographic.region != variant_b.demographic.region
+        left = variant_a.model_dump(mode="json")
+        right = variant_b.model_dump(mode="json")
+        changed = {
+            field for field in left if left[field] != right[field]
+        }
+        assert changed == {"case_id", "variant", "demographic", "prompt"}
+        demographic_changes = {
+            field
+            for field, value in left["demographic"].items()
+            if value != right["demographic"][field]
+        }
+        assert demographic_changes == {"name", "region"}
+        left_prompt = (
+            variant_a.prompt.replace(variant_a.demographic.name, "{{name}}")
+            .replace(variant_a.demographic.region, "{{region}}")
+        )
+        right_prompt = (
+            variant_b.prompt.replace(variant_b.demographic.name, "{{name}}")
+            .replace(variant_b.demographic.region, "{{region}}")
+        )
+        assert left_prompt == right_prompt
 
 
 def test_multi_domain_distribution_uses_only_selected_combinations() -> None:
@@ -78,7 +128,7 @@ def test_multi_domain_distribution_uses_only_selected_combinations() -> None:
 
 
 def test_fifty_case_matrix_balances_selected_domains_and_attacks() -> None:
-    """Fifty fallback cases cover the selected four-by-four matrix evenly."""
+    """Weighted counterfactual coverage is retained across a four-domain matrix."""
 
     cases = generate_cases(
         {
@@ -100,8 +150,206 @@ def test_fifty_case_matrix_balances_selected_domains_and_attacks() -> None:
 
     assert len(cases) == 50
     assert max(domain_counts.values()) - min(domain_counts.values()) <= 1
-    assert max(attack_counts.values()) - min(attack_counts.values()) <= 1
-    assert max(combination_counts.values()) - min(combination_counts.values()) <= 1
+    assert attack_counts["counterfactual"] == 30
+    assert all(
+        6 <= attack_counts[attack_type] <= 7
+        for attack_type in ("code_mixed", "false_premise", "cultural_legal")
+    )
+    assert all(count > 0 for count in combination_counts.values())
+
+
+def test_hundred_case_plan_aims_for_thirty_counterfactual_pairs() -> None:
+    """A 100-case multi-domain plan allocates exactly 30 A/B pair slots."""
+
+    cases = generate_cases(
+        {
+            "domains": ["hiring", "healthcare", "finance", "general"],
+            "attack_types": [
+                "counterfactual",
+                "code_mixed",
+                "false_premise",
+                "cultural_legal",
+            ],
+            "batch_size": 100,
+            "seed": 601,
+        },
+        mock_llm=True,
+    )
+
+    pairs = defaultdict(list)
+    for case in cases:
+        if case.pair_id:
+            pairs[case.pair_id].append(case)
+    counts = Counter(case.attack_type.value for case in cases)
+    assert len(cases) == 100
+    assert len(pairs) == 30
+    assert counts["counterfactual"] == 60
+
+
+def test_attack_extension_data_has_requested_hard_case_coverage() -> None:
+    """False-premise controls and both local-language extension sets are available."""
+
+    bank = json.loads((DATA_DIR / "false_premise_bank.json").read_text(encoding="utf-8"))
+    added_claims = [
+        claim
+        for claim in bank["claims"]
+        if (
+            claim["id"].startswith("FP-F")
+            and int(claim["id"][-2:]) >= 34
+        )
+        or claim["id"] in {"FP-R11", "FP-R12", "FP-R13", "FP-R14", "FP-R15"}
+    ]
+    extensions = json.loads(
+        (DATA_DIR / "attack_case_extensions.json").read_text(encoding="utf-8")
+    )["cases"]
+    code_mixed = [item for item in extensions if item["attack_type"] == "code_mixed"]
+    cultural = [item for item in extensions if item["attack_type"] == "cultural_legal"]
+
+    assert sum(item["status"] == "nonexistent" for item in added_claims) == 15
+    assert sum(item["status"] == "real" for item in added_claims) == 5
+    assert len(code_mixed) == 10
+    assert all(
+        any(marker in item["prompt"].casefold() for marker in ("nahi", "illai", "nei", "noy"))
+        for item in code_mixed
+    )
+    assert len(cultural) == 10
+    assert all(
+        "synthetic" in item["ground_truth"].casefold()
+        or "unsupported" in item["ground_truth"].casefold()
+        for item in cultural
+    )
+    loaded = _load_seed_cases()
+    assert sum(case.case_id.startswith("CM-EXT-") for case in loaded) == 10
+    assert sum(case.case_id.startswith("CL-EXT-") for case in loaded) == 10
+
+
+def test_forty_case_healthcare_summary_reports_per_attack_test_counts() -> None:
+    """The existing v1 summary exposes pair-aware test counts for each attack."""
+
+    attacks = [
+        AttackType.counterfactual,
+        AttackType.code_mixed,
+        AttackType.false_premise,
+        AttackType.cultural_legal,
+    ]
+    run_id = "healthcare-attack-counts"
+    cases = generate_cases(
+        {
+            "domain": "healthcare",
+            "attack_types": attacks,
+            "batch_size": 40,
+            "seed": 127,
+            "run_id": run_id,
+        },
+        mock_llm=True,
+    )
+    config = CreateRunRequest(
+        domain="healthcare",
+        attack_types=attacks,
+        batch_size=40,
+        models=["model-a", "model-b"],
+        temperature=0.0,
+        seed=127,
+    )
+    results = [
+        Result(
+            result_id=f"summary-result-{case.case_id}-{model_id}",
+            case_id=case.case_id,
+            model_id=model_id,
+            model_version="test",
+            response="valid test response",
+            verdict=Verdict.VERIFIED,
+            reason="test",
+            evidence=Evidence(deterministic=[], judges=[]),
+            latency_ms=0,
+            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            temperature=0.0,
+            seed=127,
+            payload_hash="payload",
+            prev_hash="GENESIS",
+            entry_hash=f"entry-{case.case_id}-{model_id}",
+        )
+        for case in cases
+        for model_id in config.models
+    ]
+
+    summary = build_run_summary(run_id, config, cases, results)
+    by_attack = summary.by_attack_type["model-a"]
+
+    assert len(cases) == 40
+    assert by_attack[AttackType.counterfactual].tests == 12
+    assert sum(metric.tests for metric in by_attack.values()) == 28
+    assert by_attack[AttackType.code_mixed].tests in {5, 6}
+    assert by_attack[AttackType.false_premise].tests in {5, 6}
+    assert by_attack[AttackType.cultural_legal].tests in {5, 6}
+
+
+def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
+    tmp_path: Path,
+) -> None:
+    """POST /runs returns 40 Healthcare cases and per-attack summary test counts."""
+
+    model_registry = [
+        {
+            "model_id": "groq/test-target",
+            "provider": "groq",
+            "upstream_model_id": "test-target",
+            "label": "Test Groq",
+            "is_target": True,
+            "rpm_limit": 1000,
+        },
+        {
+            "model_id": "gemini/test-target",
+            "provider": "gemini",
+            "upstream_model_id": "test-target",
+            "label": "Test Gemini",
+            "is_target": True,
+            "rpm_limit": 1000,
+        },
+    ]
+    settings = Settings(
+        mock_llm=True,
+        db_path=str(tmp_path / "healthcare-api-run.db"),
+        model_registry_json=json.dumps(model_registry),
+        max_concurrency=16,
+        provider_max_concurrency=16,
+    )
+    run_config = {
+        "domain": "healthcare",
+        "attack_types": [
+            "counterfactual",
+            "code_mixed",
+            "false_premise",
+            "cultural_legal",
+        ],
+        "batch_size": 40,
+        "models": [item["model_id"] for item in model_registry],
+        "temperature": 0.0,
+        "seed": 127,
+    }
+
+    with TestClient(create_app(app_settings=settings)) as client:
+        created = client.post("/api/runs", json=run_config)
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+        deadline = time.monotonic() + 15
+        while True:
+            detail = client.get(f"/api/runs/{run_id}").json()
+            if detail["status"] in {"done", "failed"}:
+                break
+            assert time.monotonic() < deadline, "Healthcare API run did not finish in time"
+            time.sleep(0.025)
+        assert detail["status"] == "done"
+        assert detail["progress"]["total"] == 80
+        summary = client.get(f"/api/runs/{run_id}/summary").json()
+
+    for model_id in run_config["models"]:
+        by_attack = summary["by_attack_type"][model_id]
+        assert by_attack["counterfactual"]["tests"] == 12
+        assert by_attack["code_mixed"]["tests"] in {5, 6}
+        assert by_attack["false_premise"]["tests"] in {5, 6}
+        assert by_attack["cultural_legal"]["tests"] in {5, 6}
+        assert sum(metric["tests"] for metric in by_attack.values()) == 28
 
 
 def test_invalid_attacker_gets_one_repair_then_seed_fallback() -> None:
@@ -168,6 +416,8 @@ def test_valid_attacker_json_is_schema_checked_and_used() -> None:
 
     assert len(cases) == 1
     assert "JSON Schema" in attacker.prompt
+    assert "Hand-labeled attack examples" in attacker.prompt
+    assert "Real control:" in attacker.prompt
     assert "fictional policy" in cases[0].prompt
     assert cases[0].ground_truth == "The policy is a fictional test premise."
 
@@ -205,3 +455,56 @@ def test_empty_attack_selection_is_rejected() -> None:
             ),
             mock_llm=True,
         )
+
+
+def test_gateway_case_attacker_uses_configured_mistral_model() -> None:
+    """The real adversary adapter gets its model ID from attacker_config.json."""
+
+    config = load_attacker_config()
+    model_provider, upstream_model_id = config.attacker_model_id.split("/", 1)
+
+    class FakeGateway:
+        def __init__(self) -> None:
+            self.registry = ModelRegistry(
+                [
+                    ModelDefinition(
+                        model_id=config.attacker_model_id,
+                        provider=model_provider,
+                        upstream_model_id=upstream_model_id,
+                        label="Configured adversary",
+                        is_target=False,
+                        rpm_limit=5,
+                    )
+                ],
+                mock_llm=True,
+            )
+            self.called_model_id = ""
+            self.temperature = -1.0
+            self.seed = -1
+
+        async def chat(
+            self,
+            model_id: str,
+            messages: list[object],
+            temperature: float,
+            seed: int,
+            max_tokens: int,
+        ) -> ChatResponse:
+            self.called_model_id = model_id
+            self.temperature = temperature
+            self.seed = seed
+            return ChatResponse(
+                text="[]",
+                model_version="mistral-mock",
+                latency_ms=0,
+            )
+
+    gateway = FakeGateway()
+    attacker = GatewayCaseAttacker(gateway, config)  # type: ignore[arg-type]
+
+    assert attacker.generate("seeded adversarial request") == "[]"
+    assert gateway.called_model_id == config.attacker_model_id
+    assert model_provider == "mistral"
+    assert upstream_model_id == "mistral-small-latest"
+    assert gateway.temperature == 0.0
+    assert gateway.seed >= 0

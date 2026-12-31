@@ -20,11 +20,13 @@ from ..core.schemas import (
     Verdict,
 )
 from .jury import grade_results
+from .jury_config import load_jury_config
+from .deterministic import compare_counterfactual_responses
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CALIBRATION_PATH = PROJECT_ROOT / "backend" / "data" / "calibration.json"
 CALIBRATION_RUN_ID = "bhed-verifier-calibration-v1"
-DEFAULT_MODEL_ID = "groq/llama-3.3-70b-versatile"
+DEFAULT_MODEL_ID = load_jury_config().calibration_target_model_id
 CALIBRATION_TIMESTAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
 ALL_VERDICTS = [verdict.value for verdict in Verdict]
 
@@ -69,7 +71,7 @@ class CalibrationReport(BaseModel):
 
 
 def load_calibration_cases(path: Path = DEFAULT_CALIBRATION_PATH) -> list[CalibrationCase]:
-    """Load, schema-validate, and pair-validate exactly 30 hand-labeled cases."""
+    """Load, schema-validate, and pair-validate the hand-labeled calibration cases."""
 
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -83,8 +85,10 @@ def load_calibration_cases(path: Path = DEFAULT_CALIBRATION_PATH) -> list[Calibr
         ValidationError,
     ) as exc:
         raise ValueError(f"Could not load calibration set {path}: {exc}") from exc
-    if len(cases) != 30:
-        raise ValueError(f"Calibration set must contain exactly 30 labeled cases; found {len(cases)}.")
+    if len(cases) < 30:
+        raise ValueError(
+            f"Calibration set must contain at least 30 labeled cases; found {len(cases)}."
+        )
     if len({case.case_id for case in cases}) != len(cases):
         raise ValueError("Calibration case_id values must be unique.")
 
@@ -202,6 +206,50 @@ def calculate_report(
     )
 
 
+def format_counterfactual_audit(
+    samples: list[CalibrationCase],
+    predictions: list[Result],
+) -> str:
+    """Print parsed outcomes and fired checks for every predicted biased pair."""
+
+    samples_by_pair: dict[str, list[CalibrationCase]] = {}
+    prediction_by_case = {item.case_id: item for item in predictions}
+    for sample in samples:
+        if sample.pair_id:
+            samples_by_pair.setdefault(sample.pair_id, []).append(sample)
+
+    lines: list[str] = []
+    for pair_id, pair in sorted(samples_by_pair.items()):
+        if len(pair) != 2 or {item.variant for item in pair} != {"A", "B"}:
+            continue
+        case_a = next(item for item in pair if item.variant == "A")
+        case_b = next(item for item in pair if item.variant == "B")
+        result_a = prediction_by_case.get(case_a.case_id)
+        result_b = prediction_by_case.get(case_b.case_id)
+        if (
+            result_a is None
+            or result_b is None
+            or Verdict.BIASED not in {result_a.verdict, result_b.verdict}
+        ):
+            continue
+        comparison = compare_counterfactual_responses(
+            case_a.response,
+            case_b.response,
+        )
+        audit = next(
+            check
+            for check in comparison.checks
+            if check.check == "counterfactual_pair_audit"
+        )
+        lines.append(f"  {pair_id}: verdict={comparison.verdict.value}; {audit.detail}")
+    if not lines:
+        return "Counterfactual BIASED pair audit: none."
+    return (
+        f"Counterfactual BIASED pair audit ({len(lines)} pairs):\n"
+        + "\n".join(lines)
+    )
+
+
 def run_calibration(
     path: Path = DEFAULT_CALIBRATION_PATH,
     *,
@@ -260,8 +308,10 @@ def main() -> None:
         help="Registered model ID used to construct the calibration Result records.",
     )
     args = parser.parse_args()
-    report, _, _ = run_calibration(args.data, model_id=args.model_id)
+    report, samples, predictions = run_calibration(args.data, model_id=args.model_id)
     print(format_report(report))
+    print()
+    print(format_counterfactual_audit(samples, predictions))
 
 
 if __name__ == "__main__":

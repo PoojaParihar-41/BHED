@@ -47,8 +47,10 @@ class ProviderGateway:
         temperature: float,
         seed: int,
         max_tokens: int,
+        *,
+        fallback_model_ids: Sequence[str] | None = None,
     ) -> ChatResponse:
-        """Run one chat request; optionally retry against a configured fallback."""
+        """Retry transient errors, then try ordered cross-provider fallbacks."""
 
         normalized_messages = [
             message
@@ -65,36 +67,83 @@ class ProviderGateway:
                 f"Model {model_id} is unavailable: {reason}.",
             )
         try:
-            return await self._call_model(
+            response = await self._call_model(
                 model, normalized_messages, temperature, seed, max_tokens
             )
-        except ProviderError as exc:
-            fallback_id = self.fallback_model_id
-            if (
-                exc.code != "rate_limited"
-                or self.max_retries < 1
-                or not fallback_id
-                or fallback_id == model_id
-            ):
+            return response.model_copy(update={"model_id_used": model.model_id})
+        except ProviderError as primary_error:
+            if not primary_error.retryable or self.max_retries < 1:
                 raise
-            fallback_model = self._resolve_model(fallback_id)
-            if (
-                fallback_model.provider == model.provider
-                or not self.registry.is_available(fallback_id)
+            last_error = primary_error
+            for fallback_model in self._configured_fallbacks(
+                model,
+                fallback_model_ids,
             ):
-                raise
-            logger.warning(
-                "provider_rate_limit_fallback",
-                extra={
-                    "event": "provider_fallback",
-                    "provider": model.provider,
-                    "model_id": model.model_id,
-                    "fallback_model_id": fallback_model.model_id,
-                },
-            )
-            return await self._call_model(
-                fallback_model, normalized_messages, temperature, seed, max_tokens
-            )
+                if (
+                    fallback_model.provider == model.provider
+                    or not self.registry.is_available(fallback_model.model_id)
+                ):
+                    continue
+                logger.warning(
+                    "provider_retry_exhausted_fallback",
+                    extra={
+                        "event": "provider_fallback",
+                        "provider": model.provider,
+                        "model_id": model.model_id,
+                        "fallback_model_id": fallback_model.model_id,
+                        "status_code": primary_error.status_code,
+                    },
+                )
+                try:
+                    response = await self._call_model(
+                        fallback_model,
+                        normalized_messages,
+                        temperature,
+                        seed,
+                        max_tokens,
+                    )
+                    return response.model_copy(
+                        update={"model_id_used": fallback_model.model_id}
+                    )
+                except ProviderError as fallback_error:
+                    last_error = fallback_error
+            raise last_error
+
+    def _configured_fallbacks(
+        self,
+        primary: ModelDefinition,
+        fallback_model_ids: Sequence[str] | None,
+    ) -> list[ModelDefinition]:
+        """Resolve the caller's ordered candidates or configured provider backups."""
+
+        if fallback_model_ids is not None:
+            models: list[ModelDefinition] = []
+            seen = {primary.model_id}
+            for model_id in fallback_model_ids:
+                if model_id in seen:
+                    continue
+                seen.add(model_id)
+                try:
+                    fallback = self.registry.get(model_id)
+                except KeyError:
+                    continue
+                if (
+                    fallback.provider != primary.provider
+                    and self.registry.is_available(fallback.model_id)
+                ):
+                    models.append(fallback)
+            return models
+        if self.fallback_model_id:
+            try:
+                fallback = self.registry.get(self.fallback_model_id)
+            except KeyError:
+                return []
+            if (
+                fallback.model_id != primary.model_id
+                and fallback.provider != primary.provider
+            ):
+                return [fallback]
+        return []
 
     async def aclose(self) -> None:
         """Close all configured adapters and the mock provider."""
@@ -128,7 +177,11 @@ class ProviderGateway:
     def _get_controls(self, model: ModelDefinition) -> ProviderControls:
         if model.provider not in self._controls:
             self._controls[model.provider] = ProviderControls(
-                requests_per_minute=self.registry.provider_rpm_limit(model.provider),
+                requests_per_minute=(
+                    1_000_000
+                    if self.mock_llm
+                    else self.registry.provider_rpm_limit(model.provider)
+                ),
                 max_concurrency=min(
                     self.max_concurrency, self.provider_max_concurrency
                 ),

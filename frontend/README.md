@@ -49,9 +49,10 @@ NEXT_PUBLIC_USE_MOCK=true
 - Never put provider keys in frontend variables. Only the backend should hold
   provider credentials.
 
-Inter is self-hosted with `next/font`; Devanagari text falls back to Noto Sans
-Devanagari / Nirmala UI. The current interface has no raster images; use
-`next/image` for any future screenshots or image assets.
+Manrope is self-hosted with `next/font` and is available under the SIL Open Font
+License 1.1 ([Google Fonts](https://fonts.google.com/specimen/Manrope)).
+Devanagari text falls back to Noto Sans Devanagari / Nirmala UI. The current
+interface has no raster images; use `next/image` for future image assets.
 
 ## Tests and build
 

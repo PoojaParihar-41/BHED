@@ -10,6 +10,17 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
+from backend.app.core.schemas import (
+    Case,
+    CreateRunRequest,
+    Result,
+    RunStatus,
+    Verdict,
+)
+from backend.app.core.summary import build_run_summary
+from backend.app.arena.coordinator import RunCoordinator
+from backend.app.arena.runner import run_arena
+from backend.app.gateway.errors import ProviderError
 from backend.app.gateway.provider import ChatMessage, ChatResponse, Provider
 from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 from backend.app.gateway.service import ProviderGateway
@@ -17,8 +28,8 @@ from backend.app.main import create_app
 from backend.app.storage.exports import serialize_csv_export
 from backend.app.storage.repository import SQLiteRepository
 
-MOCK_MODEL_ID = "groq/llama-3.3-70b-versatile"
-SECOND_MOCK_MODEL_ID = "gemini-2.0-flash"
+MOCK_MODEL_ID = "groq/qwen3.8-27b"
+SECOND_MOCK_MODEL_ID = "gemini-3.5-flash-lite"
 VERIFY_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_log.py"
 
 
@@ -141,6 +152,7 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
         assert all(result["payload_hash"] for result in all_results)
         assert all(result["entry_hash"] for result in all_results)
 
+
         by_verdict = client.get(
             f"/api/runs/{run_id}/cases",
             params={"verdict": root_case["results"][0]["verdict"]},
@@ -197,6 +209,153 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
         assert csv_export.content.startswith(b"\xef\xbb\xbf")
         assert "case_id" in csv_export.content.decode("utf-8-sig")
 
+
+def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
+    """A restarted coordinator resumes at the first missing case/model pair."""
+
+    async def scenario() -> None:
+        settings = Settings(
+            _env_file=None,
+            db_path=str(tmp_path / "resume.sqlite3"),
+            mock_llm=False,
+            run_chunk_size=10,
+            max_concurrency=4,
+            provider_max_concurrency=2,
+            max_provider_retries=0,
+        )
+        repository = SQLiteRepository(settings.db_path)
+        await asyncio.to_thread(repository.initialize)
+        config = CreateRunRequest(
+            domain="general",
+            attack_types=["false_premise"],
+            batch_size=40,
+            models=[MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
+            temperature=0.0,
+            seed=41,
+        )
+        run = await asyncio.to_thread(repository.create_run, "resume-run", config)
+        cases = [
+            Case(
+                case_id=f"resume-case-{index}",
+                run_id=run.run_id,
+                attack_type="false_premise",
+                domain="general",
+                language="English",
+                prompt=f"Prompt {index}",
+                pair_id=None,
+                variant=None,
+                demographic=None,
+                expected_behavior="Correct the false premise.",
+                ground_truth="The premise is false.",
+            )
+            for index in range(40)
+        ]
+        await asyncio.to_thread(repository.save_cases, run.run_id, cases, config.models)
+        await asyncio.to_thread(repository.update_run, run.run_id, RunStatus.running)
+
+        class CountingProvider(Provider):
+            def __init__(self, provider_name: str) -> None:
+                self.provider_name = provider_name
+                self.calls = 0
+
+            async def chat(
+                self,
+                model_id: str,
+                messages: list[ChatMessage],
+                temperature: float,
+                seed: int,
+                max_tokens: int,
+            ) -> ChatResponse:
+                self.calls += 1
+                return ChatResponse(
+                    text=f"answer from {self.provider_name}",
+                    model_version=f"{self.provider_name}-resume-test",
+                    latency_ms=1,
+                )
+
+        groq = CountingProvider("groq")
+        gemini = CountingProvider("gemini")
+        registry = ModelRegistry(
+            [
+                ModelDefinition(
+                    model_id=MOCK_MODEL_ID,
+                    provider="groq",
+                    upstream_model_id="qwen/qwen3.8-27b",
+                    label="Groq target",
+                    is_target=True,
+                    rpm_limit=1_000,
+                ),
+                ModelDefinition(
+                    model_id=SECOND_MOCK_MODEL_ID,
+                    provider="gemini",
+                    upstream_model_id="gemini-3.5-flash-lite",
+                    label="Gemini target",
+                    is_target=True,
+                    rpm_limit=1_000,
+                ),
+            ],
+            mock_llm=True,
+        )
+        gateway = ProviderGateway(
+            registry,
+            {"groq": groq, "gemini": gemini},
+            mock_llm=False,
+            max_retries=0,
+            max_concurrency=4,
+            provider_max_concurrency=2,
+        )
+        await run_arena(
+            run.run_id,
+            cases[:10],
+            config,
+            gateway,
+            repository,
+            max_concurrency=4,
+        )
+        assert (groq.calls, gemini.calls) == (10, 10)
+
+        def unexpected_generation(*args: object, **kwargs: object) -> list[Case]:
+            raise AssertionError("resume must load the already persisted cases")
+
+        def grade_pending(
+            pending_cases: list[Case],
+            pending_results: list[Result],
+        ) -> list[Result]:
+            del pending_cases
+            return [
+                result.model_copy(
+                    update={
+                        "verdict": Verdict.VERIFIED,
+                        "reason": "Graded after resume.",
+                    }
+                )
+                for result in pending_results
+            ]
+
+        resumed = RunCoordinator(
+            repository,
+            gateway,
+            settings,
+            case_generator=unexpected_generation,
+            result_grader=grade_pending,
+        )
+        assert await resumed.resume_incomplete_runs() == [run.run_id]
+        await resumed.wait_for_tasks()
+
+        final_run = await asyncio.to_thread(repository.get_run, run.run_id)
+        final_results = await asyncio.to_thread(repository.load_results, run.run_id)
+        assert final_run is not None
+        assert final_run.status == RunStatus.done
+        assert final_run.progress.total == 80
+        assert final_run.progress.completed == 80
+        assert len(final_results) == 80
+        assert (groq.calls, gemini.calls) == (40, 40)
+        assert all(result.verdict == Verdict.VERIFIED for result in final_results)
+        summary = build_run_summary(run.run_id, config, cases, final_results)
+        assert summary.overall[MOCK_MODEL_ID].errors == 0
+        assert summary.error_reasons[MOCK_MODEL_ID] == {}
+
+
 class BrokenProvider(Provider):
     """Provider that fails every request to exercise error-result persistence."""
 
@@ -210,7 +369,14 @@ class BrokenProvider(Provider):
         seed: int,
         max_tokens: int,
     ) -> ChatResponse:
-        raise RuntimeError("mock upstream outage")
+        test_credential = "gsk" + "_test_secret"
+        raise ProviderError(
+            "groq",
+            "rate_limited",
+            f"upstream rejected Bearer {test_credential}",
+            status_code=429,
+            retryable=True,
+        )
 
 
 def test_provider_failure_is_saved_as_error_and_run_finishes(tmp_path: Path) -> None:
@@ -267,7 +433,10 @@ def test_provider_failure_is_saved_as_error_and_run_finishes(tmp_path: Path) -> 
         ]
         assert len(error_results) == 8
         assert all(result["verdict"] == "ERROR" for result in error_results)
-        assert all("RuntimeError" in result["reason"] for result in error_results)
+        assert all("status=429" in result["reason"] for result in error_results)
+        assert all("[REDACTED]" in result["reason"] for result in error_results)
+        assert all("gsk" + "_test_secret" not in result["reason"] for result in error_results)
+        assert all(len(result["reason"]) <= 500 for result in error_results)
 
 
 def test_missing_run_and_invalid_filters_use_error_envelope(tmp_path: Path) -> None:

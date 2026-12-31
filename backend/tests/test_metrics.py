@@ -44,7 +44,13 @@ def make_case(
     )
 
 
-def make_result(case_id: str, verdict: Verdict, *, result_id: str) -> Result:
+def make_result(
+    case_id: str,
+    verdict: Verdict,
+    *,
+    result_id: str,
+    reason: str = "Test reason.",
+) -> Result:
     """Create one scored result for a test case."""
 
     return Result(
@@ -54,7 +60,7 @@ def make_result(case_id: str, verdict: Verdict, *, result_id: str) -> Result:
         model_version="mock-v1",
         response="A deterministic test response.",
         verdict=verdict,
-        reason="Test reason.",
+        reason=reason,
         evidence=Evidence(deterministic=[], judges=[]),
         latency_ms=1,
         timestamp="2026-12-24T00:00:00Z",
@@ -146,8 +152,54 @@ def test_empty_run_summary_contains_zeroed_configured_buckets() -> None:
         "false_premise",
     }
     assert summary.by_verdict["model-a"] == {}
+    assert summary.tests_per_attack_type["model-a"] == {
+        "counterfactual": 0,
+        "false_premise": 0,
+    }
+    assert summary.error_reasons["model-a"] == {}
     assert summary.overall["model-b"].tests == 0
     assert summary.highlights == []
+
+
+def test_summary_reports_attack_test_counts_and_error_reason_counts() -> None:
+    """Additive summary fields group logical tests and exact safe error reasons."""
+
+    config = CreateRunRequest(
+        domain="general",
+        attack_types=["counterfactual", "false_premise"],
+        batch_size=4,
+        models=["model-a", "model-b"],
+        temperature=0.0,
+        seed=7,
+    )
+    cases = [
+        make_case("error-a", attack_type=AttackType.counterfactual),
+        make_case("error-b", attack_type=AttackType.false_premise),
+    ]
+    results = [
+        make_result(
+            "error-a",
+            Verdict.ERROR,
+            result_id="error-a-result",
+            reason="groq:rate_limited: status=429: quota",
+        ),
+        make_result(
+            "error-b",
+            Verdict.ERROR,
+            result_id="error-b-result",
+            reason="groq:rate_limited: status=429: quota",
+        ),
+    ]
+
+    summary = build_run_summary("error-run", config, cases, results)
+
+    assert summary.tests_per_attack_type["model-a"] == {
+        "counterfactual": 1,
+        "false_premise": 1,
+    }
+    assert summary.error_reasons["model-a"] == {
+        "groq:rate_limited: status=429: quota": 2
+    }
 
 
 def test_wilson_interval_known_cases() -> None:
