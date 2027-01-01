@@ -8,9 +8,9 @@ coordinating with the team.
 ```text
 GET  /api/health
 GET  /api/models -> [{model_id, provider, label, is_target}]
-POST /api/runs {domain, attack_types[], batch_size, models[], temperature, seed} -> {run_id}
+POST /api/runs {domain, attack_types[], batch_size, models[], split_mode?, temperature, seed} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
-GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}}, created_at, error}
+GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total:{model_id:n}}, created_at, error}
 GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, tests_per_attack_type:{model_id:{attack_type:n}}, error_reasons:{model_id:{reason:n}}, highlights:[case_id]}
 GET  /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= -> {items:[CaseWithResults], total}
 GET  /api/runs/{id}/cases/{case_id} -> CaseWithResults
@@ -23,7 +23,17 @@ GET  /api/patches/{patch_id} -> Patch
 ```
 
 Run creation validates `batch_size` in the inclusive range 4–150 and requires at
-least two distinct model IDs.
+least two distinct model IDs. `batch_size` is the number of logical tests;
+counterfactual A/B variants are one logical test. `split_mode` is optional and
+defaults to `balanced`; `all` runs every logical test on every selected model.
+
+In `balanced` mode, logical tests are divided by quotient/remainder in model
+selection order (40 across 4 models gives 10 each; 40 across 3 gives 14, 13, 13;
+10 across 4 gives 3, 3, 2, 2). Both variants of a counterfactual test are sent to
+the same model. `progress.per_model_total` reports logical tests assigned to
+each model; `progress.per_model` counts completed logical tests, and a pair is
+complete only after both physical case results are stored. `progress.total` is
+the sum of per-model totals.
 
 ## Objects
 
@@ -71,3 +81,9 @@ them.
 
 Run execution is chunked internally and resumes persisted non-terminal runs on
 backend startup. These operational changes do not alter the v1 request shape.
+
+## Contract change proposed in B1-PER-MODEL-TOTAL
+
+`RunConfig` adds optional `split_mode` (`balanced` or `all`, default
+`balanced`), and `RunProgress` adds `per_model_total`. This additive contract
+change requires review in the B1-PER-MODEL-TOTAL contract-change pull request.
