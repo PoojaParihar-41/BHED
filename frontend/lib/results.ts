@@ -3,9 +3,12 @@ import type {
   AttackType,
   Model,
   OverallModelSummary,
+  RunConfig,
+  RunProgress,
   RunSummary,
   Verdict,
 } from "./types";
+import { splitBatch } from "./split";
 
 export interface ModelResultCard {
   modelId: string;
@@ -24,7 +27,7 @@ export interface BreakRateChartModel {
 
 export interface BreakRateChartPoint {
   attackType: AttackType;
-  [modelId: string]: number | string;
+  [modelId: string]: number | string | null;
 }
 
 export interface ConfidenceInterval {
@@ -36,6 +39,118 @@ export interface RateTone {
   text: string;
   bar: string;
   line: string;
+}
+
+export interface ModelProgressDisplay {
+  completed: number;
+  percent: number;
+  finished: boolean;
+}
+
+/** Clamp displayed progress to the model's assigned case count. */
+export function getModelProgress(
+  completed: number,
+  total: number,
+  runDone = false,
+): ModelProgressDisplay {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const safeCompleted =
+    Number.isFinite(completed) && completed > 0 ? Math.floor(completed) : 0;
+  const shownCompleted = Math.min(safeCompleted, safeTotal);
+  const finished = safeTotal > 0 ? safeCompleted >= safeTotal : runDone;
+  const percent =
+    safeTotal > 0
+      ? Math.round((shownCompleted / safeTotal) * 100)
+      : finished
+        ? 100
+        : 0;
+
+  return { completed: shownCompleted, percent, finished };
+}
+
+/** Resolve each model's case allowance from API totals or the configured mode. */
+export function getModelTotals(
+  total: number,
+  modelIds: string[],
+  providedTotals?: RunProgress["per_model_total"],
+  splitMode?: RunConfig["split_mode"],
+): Record<string, number> {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const fallback =
+    splitMode === "all"
+      ? Object.fromEntries(modelIds.map((modelId) => [modelId, safeTotal]))
+      : splitBatch(safeTotal, modelIds);
+
+  return Object.fromEntries(
+    modelIds.map((modelId) => {
+      const provided = providedTotals?.[modelId];
+      const modelTotal =
+        typeof provided === "number" &&
+        Number.isFinite(provided) &&
+        provided >= 0
+          ? Math.floor(provided)
+          : (fallback[modelId] ?? 0);
+      return [modelId, modelTotal];
+    }),
+  );
+}
+
+/** Describe how a run's case batch is apportioned across the selected models. */
+export function formatBatchDistribution(
+  total: number,
+  modelIds: string[],
+  modelTotals: Record<string, number>,
+  language: "en" | "hi" = "en",
+): string {
+  if (modelIds.length === 0) return "";
+  const shares = modelIds.map((modelId) => modelTotals[modelId] ?? 0);
+  const everyModelGetsAll = shares.every((share) => share === total);
+  if (everyModelGetsAll) {
+    return language === "hi"
+      ? `हर मॉडल सभी ${total} केसों का उत्तर देता है`
+      : `Every model answers all ${total} cases`;
+  }
+
+  const equalShares = shares.every((share) => share === shares[0]);
+  if (equalShares) {
+    return language === "hi"
+      ? `${total} केस ${modelIds.length} मॉडलों में बाँटे गए (${shares[0]} प्रत्येक)`
+      : `${total} cases split across ${modelIds.length} models (${shares[0]} each)`;
+  }
+
+  const distribution =
+    language === "hi"
+      ? shares.join(", ")
+      : shares.length === 2
+        ? shares.join(" and ")
+        : `${shares.slice(0, -1).join(", ")} and ${shares.at(-1)}`;
+  return language === "hi"
+    ? `${total} केस ${modelIds.length} मॉडलों में बाँटे गए: ${distribution}`
+    : `${total} cases split across ${modelIds.length} models: ${distribution}`;
+}
+
+/** Format a model's eligible result count against its assigned case total. */
+export function formatEligibleCases(
+  eligible: number,
+  total: number,
+  language: "en" | "hi" = "en",
+): string {
+  const safeTotal = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
+  const safeEligible = Number.isFinite(eligible)
+    ? Math.max(0, Math.min(safeTotal, Math.floor(eligible)))
+    : 0;
+  return language === "hi"
+    ? `${safeTotal} में से ${safeEligible} योग्य केस`
+    : `${safeEligible} eligible of ${safeTotal} cases`;
+export interface RunEligibility {
+  eligibleTests: number;
+  errors: number;
+  allModelsIneligible: boolean;
+}
+
+export interface ErrorReasonCount {
+  reason: string;
+  count: number;
 }
 
 // Okabe-Ito-inspired hues remain distinguishable for common color-vision
@@ -63,7 +178,11 @@ export function makeModelCards(
         modelId,
         label: model?.label ?? modelId,
         provider: model?.provider ?? "Model provider unavailable",
-        version: modelVersions[modelId] ?? "version unavailable",
+        version:
+          getEligibleTestCount(modelSummary) > 0 &&
+          modelVersions[modelId] !== "provider-error"
+            ? (modelVersions[modelId] ?? "version unavailable")
+            : "version unavailable",
         color: chartColors[index % chartColors.length],
         summary: modelSummary,
       };
@@ -86,21 +205,56 @@ export function makeChartData(
   return attackTypes.map((attackType) => {
     const point: BreakRateChartPoint = { attackType };
     for (const model of models) {
+      const overall = summary.overall[model.modelId];
       point[model.modelId] =
-        summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ?? 0;
+        overall && getEligibleTestCount(overall) > 0
+          ? (summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ??
+            0)
+          : null;
     }
     return point;
   });
+}
+
+export function getEligibleTestCount(
+  summary: Pick<OverallModelSummary, "tests" | "errors">,
+): number {
+  return Math.max(0, summary.tests - summary.errors);
+}
+
+export function getRunEligibility(
+  modelCards: ModelResultCard[],
+): RunEligibility {
+  return {
+    eligibleTests: modelCards.reduce(
+      (total, model) => total + getEligibleTestCount(model.summary),
+      0,
+    ),
+    errors: modelCards.reduce(
+      (total, model) => total + model.summary.errors,
+      0,
+    ),
+    allModelsIneligible:
+      modelCards.length > 0 &&
+      modelCards.every((model) => getEligibleTestCount(model.summary) === 0),
+  };
 }
 
 export function makeInsight(
   summary: RunSummary,
   modelCards: ModelResultCard[],
 ): string {
-  const mostBroken = [...modelCards].sort(
+  const eligibleModels = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) > 0,
+  );
+  const mostBroken = [...eligibleModels].sort(
     (first, second) => second.summary.break_rate - first.summary.break_rate,
   )[0];
-  if (!mostBroken) return "No model results are available for this run.";
+  if (!mostBroken) {
+    return modelCards.length > 0
+      ? "No eligible model results are available for this run."
+      : "No model results are available for this run.";
+  }
 
   const verdictCounts = summary.by_verdict[mostBroken.modelId] ?? {};
   const commonFailure = Object.entries(verdictCounts)
@@ -133,6 +287,15 @@ export function makeInsight(
 export function readConfidenceInterval(
   summary: OverallModelSummary,
 ): ConfidenceInterval | null {
+  if (
+    typeof summary.ci_low === "number" &&
+    Number.isFinite(summary.ci_low) &&
+    typeof summary.ci_high === "number" &&
+    Number.isFinite(summary.ci_high)
+  ) {
+    return { lower: summary.ci_low, upper: summary.ci_high };
+  }
+
   const interval = (
     summary as OverallModelSummary & { confidence_interval?: unknown }
   ).confidence_interval;
@@ -140,18 +303,92 @@ export function readConfidenceInterval(
   if (Array.isArray(interval) && interval.length >= 2) {
     const lower = Number(interval[0]);
     const upper = Number(interval[1]);
-    return Number.isFinite(lower) && Number.isFinite(upper)
-      ? { lower, upper }
-      : null;
+    if (Number.isFinite(lower) && Number.isFinite(upper)) {
+      return { lower, upper };
+    }
   }
-  if (typeof interval !== "object" || interval === null) return null;
+  if (typeof interval === "object" && interval !== null) {
+    const record = interval as Record<string, unknown>;
+    const lower = Number(record.lower ?? record.low);
+    const upper = Number(record.upper ?? record.high);
+    if (Number.isFinite(lower) && Number.isFinite(upper)) {
+      return { lower, upper };
+    }
+  }
 
-  const record = interval as Record<string, unknown>;
-  const lower = Number(record.lower ?? record.low);
-  const upper = Number(record.upper ?? record.high);
-  return Number.isFinite(lower) && Number.isFinite(upper)
-    ? { lower, upper }
-    : null;
+  return wilsonInterval(summary.failed, getEligibleTestCount(summary));
+}
+
+export function wilsonInterval(
+  failed: number,
+  eligibleTests: number,
+): ConfidenceInterval | null {
+  if (
+    !Number.isFinite(failed) ||
+    !Number.isFinite(eligibleTests) ||
+    eligibleTests <= 0
+  ) {
+    return null;
+  }
+
+  const trials = Math.floor(eligibleTests);
+  if (trials <= 0) return null;
+  const successes = clamp(failed, 0, trials);
+  const proportion = successes / trials;
+  const zScore = 1.959963984540054;
+  const zSquared = zScore ** 2;
+  const scale = 1 + zSquared / trials;
+  const center = (proportion + zSquared / (2 * trials)) / scale;
+  const margin =
+    (zScore *
+      Math.sqrt(
+        (proportion * (1 - proportion)) / trials + zSquared / (4 * trials ** 2),
+      )) /
+    scale;
+
+  return {
+    lower: Math.round(Math.max(0, center - margin) * 10000) / 100,
+    upper: Math.round(Math.min(1, center + margin) * 10000) / 100,
+  };
+}
+
+export function getStatisticallyMostRobustModel(
+  modelCards: ModelResultCard[],
+): ModelResultCard | null {
+  const eligibleModels = modelCards.filter(
+    (model) => getEligibleTestCount(model.summary) > 0,
+  );
+  if (eligibleModels.length < 2) return null;
+
+  const [mostRobust, ...others] = [...eligibleModels].sort(
+    (first, second) => first.summary.break_rate - second.summary.break_rate,
+  );
+  if (!mostRobust) return null;
+  const robustInterval = readConfidenceInterval(mostRobust.summary);
+  if (!robustInterval) return null;
+
+  const separatedFromAllOthers = others.every((model) => {
+    const otherInterval = readConfidenceInterval(model.summary);
+    return otherInterval !== null && robustInterval.upper < otherInterval.lower;
+  });
+
+  return separatedFromAllOthers ? mostRobust : null;
+}
+
+export function isLowSampleSize(tests: number, minimumTests = 8): boolean {
+  return tests < minimumTests;
+}
+
+export function countErrorReasons(reasons: string[]): ErrorReasonCount[] {
+  const counts = new Map<string, number>();
+  for (const rawReason of reasons) {
+    const reason = rawReason.trim().replace(/\s+/g, " ") || "Unspecified error";
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return Array.from(counts, ([reason, count]) => ({ reason, count })).sort(
+    (first, second) =>
+      second.count - first.count || first.reason.localeCompare(second.reason),
+  );
 }
 
 export function getRateTone(rate: number): RateTone {

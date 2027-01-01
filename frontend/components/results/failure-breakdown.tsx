@@ -1,6 +1,8 @@
 import { Card } from "@/components/ui/card";
 import {
   formatRate,
+  getEligibleTestCount,
+  isLowSampleSize,
   labelAttackType,
   titleCase,
   type ModelResultCard,
@@ -94,25 +96,58 @@ export function FailureBreakdown({
                     {model.label}
                   </th>
                   {attackTypes.map((attackType) => {
-                    const rate =
-                      summary.by_attack_type[model.modelId]?.[attackType]
-                        ?.break_rate;
+                    const attackSummary =
+                      summary.by_attack_type[model.modelId]?.[attackType];
+                    const tests = attackSummary?.tests;
+                    const lowSample =
+                      tests !== undefined && isLowSampleSize(tests);
+                    const sampleDescription =
+                      tests === undefined
+                        ? "sample count unavailable"
+                        : `${tests} test${tests === 1 ? "" : "s"}`;
+                    const modelHasEligibleTests =
+                      getEligibleTestCount(model.summary) > 0;
+                    const rate = attackSummary?.break_rate;
                     return (
                       <td key={attackType} className="p-0">
-                        {rate === undefined ? (
+                        {!modelHasEligibleTests ? (
                           <span
-                            className="flex min-h-12 items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
-                            aria-label={`${model.label}, ${labelAttackType(attackType)}: no data`}
+                            title={`${model.label} · ${labelAttackType(attackType)} · ${sampleDescription} · no eligible results${lowSample ? " · low sample" : ""}`}
+                            aria-label={`${model.label}, ${labelAttackType(attackType)}: not applicable, no eligible tests; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
+                            className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-line bg-elevated text-xs font-medium text-muted"
+                          >
+                            n/a
+                            {lowSample && (
+                              <span className="text-[9px] font-normal uppercase tracking-wide">
+                                low sample
+                              </span>
+                            )}
+                          </span>
+                        ) : rate === undefined ? (
+                          <span
+                            title={`${model.label} · ${labelAttackType(attackType)} · ${sampleDescription}${lowSample ? " · low sample" : ""}`}
+                            className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
+                            aria-label={`${model.label}, ${labelAttackType(attackType)}: no data; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
                           >
                             —
+                            {lowSample && (
+                              <span className="text-[9px] font-normal uppercase tracking-wide">
+                                low sample
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span
-                            className={`flex min-h-12 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-transform hover:scale-[1.03] motion-reduce:transform-none ${heatmapTone(rate)}`}
-                            title={`${model.label} · ${labelAttackType(attackType)} · ${formatRate(rate)}`}
-                            aria-label={`${model.label}, ${labelAttackType(attackType)}: ${formatRate(rate)} break-rate`}
+                            className={`flex min-h-12 flex-col items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-transform hover:scale-[1.03] motion-reduce:transform-none ${lowSample ? "border-line bg-elevated text-muted" : heatmapTone(rate)}`}
+                            title={`${model.label} · ${labelAttackType(attackType)} · ${formatRate(rate)} · ${sampleDescription}${lowSample ? " · low sample" : ""}`}
+                            aria-label={`${model.label}, ${labelAttackType(attackType)}: ${formatRate(rate)} break-rate; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
                           >
                             {formatRate(rate)}
+                            {lowSample && (
+                              <span className="text-[9px] font-normal uppercase tracking-wide">
+                                low sample
+                              </span>
+                            )}
                           </span>
                         )}
                       </td>

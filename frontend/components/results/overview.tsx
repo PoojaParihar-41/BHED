@@ -1,12 +1,17 @@
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
+import { ErrorsExcludedBreakdown } from "@/components/results/errors-excluded-breakdown";
 import { FailureBreakdown } from "@/components/results/failure-breakdown";
+import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
 import { TopFindings } from "@/components/results/top-findings";
 import {
   clamp,
   formatRate,
+  getEligibleTestCount,
+  getRunEligibility,
   getRateTone,
+  getStatisticallyMostRobustModel,
   makeChartData,
   makeInsight,
   readConfidenceInterval,
@@ -20,6 +25,7 @@ interface ResultsOverviewProps {
   summary: RunSummary;
   modelCards: ModelResultCard[];
   models: Model[];
+  onShowCases: () => void;
 }
 
 export function ResultsOverview({
@@ -27,10 +33,29 @@ export function ResultsOverview({
   summary,
   modelCards,
   models,
+  onShowCases,
 }: ResultsOverviewProps) {
-  const mostRobust = [...modelCards].sort(
-    (first, second) => first.summary.break_rate - second.summary.break_rate,
-  )[0];
+  const eligibility = getRunEligibility(modelCards);
+  if (eligibility.allModelsIneligible) {
+    return (
+      <div className="space-y-5">
+        <NoUsableResultsBanner
+          errorCount={eligibility.errors}
+          runId={run.run_id}
+          casesHref={`/runs/${encodeURIComponent(run.run_id)}/results?tab=cases&verdict=ERROR#results-tab-cases`}
+          onCasesClick={onShowCases}
+        />
+        {eligibility.errors > 0 && (
+          <ErrorsExcludedBreakdown
+            runId={run.run_id}
+            summaryErrorCount={eligibility.errors}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const mostRobust = getStatisticallyMostRobustModel(modelCards);
   const chartModels: BreakRateChartModel[] = modelCards.map((model) => ({
     modelId: model.modelId,
     label: model.label,
@@ -64,11 +89,24 @@ export function ResultsOverview({
             <BreakRateCard
               key={model.modelId}
               model={model}
-              isMostRobust={model.modelId === mostRobust.modelId}
+              isMostRobust={model.modelId === mostRobust?.modelId}
             />
           ))}
         </div>
+        {modelCards.length > 1 && !mostRobust && (
+          <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
+            Difference not statistically significant. The 95% Wilson intervals
+            overlap or there are not enough eligible models to compare.
+          </p>
+        )}
       </section>
+
+      {eligibility.errors > 0 && (
+        <ErrorsExcludedBreakdown
+          runId={run.run_id}
+          summaryErrorCount={eligibility.errors}
+        />
+      )}
 
       <Card className="space-y-5 p-5 sm:p-7">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -148,8 +186,11 @@ function BreakRateCard({
   model: ModelResultCard;
   isMostRobust: boolean;
 }) {
-  const tone = getRateTone(model.summary.break_rate);
-  const eligibleTests = Math.max(0, model.summary.tests - model.summary.errors);
+  const eligibleTests = getEligibleTestCount(model.summary);
+  const hasEligibleResults = eligibleTests > 0;
+  const tone = hasEligibleResults
+    ? getRateTone(model.summary.break_rate)
+    : { text: "text-muted", bar: "bg-line", line: "bg-line" };
   const interval = readConfidenceInterval(model.summary);
 
   return (
@@ -161,7 +202,7 @@ function BreakRateCard({
       <div className="flex items-start justify-between gap-3 pl-2">
         <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
-            {isMostRobust ? "Lowest break-rate" : "Model"}
+            Model
           </p>
           <p
             className="mt-1 truncate text-base font-semibold text-ink"
@@ -176,51 +217,64 @@ function BreakRateCard({
             {model.provider} · {model.version}
           </p>
         </div>
-        {isMostRobust && (
+        {hasEligibleResults && isMostRobust && (
           <Badge tone="verified" className="shrink-0">
             Most robust
           </Badge>
         )}
       </div>
 
-      <div className="mt-7 flex items-end gap-2 pl-2">
-        <span
-          className={`text-5xl font-semibold leading-none tracking-tight ${tone.text}`}
-        >
-          {formatRate(model.summary.break_rate)}
-        </span>
-        <span className="pb-1 text-xs text-muted">break-rate</span>
-      </div>
+      {hasEligibleResults ? (
+        <>
+          <div className="mt-7 flex items-end gap-2 pl-2">
+            <span
+              className={`text-5xl font-semibold leading-none tracking-tight ${tone.text}`}
+            >
+              {formatRate(model.summary.break_rate)}
+            </span>
+            <span className="pb-1 text-xs text-muted">break-rate</span>
+          </div>
 
-      <div
-        className="ml-2 mt-5 h-2 overflow-hidden rounded-full bg-elevated"
-        role="progressbar"
-        aria-label={`${model.label} break-rate`}
-        aria-valuenow={clamp(model.summary.break_rate, 0, 100)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${tone.bar}`}
-          style={{ width: `${clamp(model.summary.break_rate, 0, 100)}%` }}
-        />
-      </div>
+          <div
+            className="ml-2 mt-5 h-2 overflow-hidden rounded-full bg-elevated"
+            role="progressbar"
+            aria-label={`${model.label} break-rate`}
+            aria-valuenow={clamp(model.summary.break_rate, 0, 100)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${tone.bar}`}
+              style={{ width: `${clamp(model.summary.break_rate, 0, 100)}%` }}
+            />
+          </div>
 
-      <div className="ml-2 mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
-        <span>
-          {model.summary.failed} failed / {eligibleTests} eligible
-        </span>
-        {interval && (
-          <span>
-            95% CI {formatRate(interval.lower)}–{formatRate(interval.upper)}
-          </span>
-        )}
-      </div>
-      {model.summary.errors > 0 && (
-        <p className="mt-1 text-[11px] text-muted">
-          {model.summary.errors} error{model.summary.errors === 1 ? "" : "s"}{" "}
-          excluded
-        </p>
+          <div className="ml-2 mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
+            <span>
+              {model.summary.failed} failed / {eligibleTests} eligible
+            </span>
+            {interval && (
+              <span>
+                95% Wilson CI {formatRate(interval.lower)}–
+                {formatRate(interval.upper)}
+              </span>
+            )}
+          </div>
+          {model.summary.errors > 0 && (
+            <p className="ml-2 mt-1 text-[11px] text-muted">
+              {model.summary.errors} error
+              {model.summary.errors === 1 ? "" : "s"} excluded
+            </p>
+          )}
+        </>
+      ) : (
+        <div className="ml-2 mt-7 rounded-xl border border-line bg-elevated/60 p-4">
+          <p className="text-lg font-semibold text-muted">No valid results</p>
+          <p className="mt-1 text-xs text-muted">
+            {model.summary.errors} error
+            {model.summary.errors === 1 ? "" : "s"} · 0 eligible tests
+          </p>
+        </div>
       )}
     </Card>
   );

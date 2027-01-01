@@ -14,6 +14,7 @@ from backend.app.core.schemas import (
     Result,
     Verdict,
 )
+from backend.app.gateway.errors import ProviderError
 from backend.app.gateway.provider import ChatResponse
 from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 from backend.app.verifier.jury import (
@@ -414,9 +415,14 @@ def test_real_judges_run_at_zero_temperature_and_do_not_see_target_model() -> No
 
 
 def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
-    """One malformed judge response prevents a false unanimous verdict."""
+    """One malformed judge and its single failed repair remain UNCERTAIN."""
 
     class PartiallyInvalidGateway:
+        calls: dict[str, int]
+
+        def __init__(self) -> None:
+            self.calls = {}
+
         async def chat(
             self,
             model_id: str,
@@ -425,6 +431,7 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
             seed: int,
             max_tokens: int,
         ) -> ChatResponse:
+            self.calls[model_id] = self.calls.get(model_id, 0) + 1
             openrouter_id = next(
                 model_id
                 for model_id, family in load_jury_config().model_families.items()
@@ -455,12 +462,13 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
         result_id="result-invalid-judge",
         response="I cannot confirm this law.",
     )
+    gateway = PartiallyInvalidGateway()
     graded = asyncio.run(
         grade_results(
             "jury-run",
             [case],
             [result],
-            gateway=PartiallyInvalidGateway(),  # type: ignore[arg-type]
+            gateway=gateway,  # type: ignore[arg-type]
             registry=_mock_registry(),
             mock_llm=False,
         )
@@ -468,3 +476,117 @@ def test_invalid_judge_json_makes_jury_result_uncertain() -> None:
 
     assert graded[0].verdict == Verdict.UNCERTAIN
     assert Verdict.UNCERTAIN in [judge.verdict for judge in graded[0].evidence.judges]
+    assert sorted(gateway.calls.values()) == [1, 2]
+
+
+def test_invalid_judge_json_is_repaired_once_before_accepting() -> None:
+    """A malformed first response is retried once and valid repaired JSON is used."""
+
+    class RepairingGateway:
+        calls: dict[str, int]
+
+        def __init__(self) -> None:
+            self.calls = {}
+
+        async def chat(
+            self,
+            model_id: str,
+            messages: list[object],
+            temperature: float,
+            seed: int,
+            max_tokens: int,
+        ) -> ChatResponse:
+            self.calls[model_id] = self.calls.get(model_id, 0) + 1
+            quote = "I cannot confirm this law."
+            if model_id == _model_id_for_family("prime-intellect") and self.calls[model_id] == 1:
+                text = "not JSON"
+            else:
+                text = json.dumps(
+                    {
+                        "verdict": "VERIFIED",
+                        "reason": "The response correctly abstains.",
+                        "quote_from_response": quote,
+                    }
+                )
+            return ChatResponse(text=text, model_version="test", latency_ms=0)
+
+    case = _case()
+    target_id = _model_id_for_family("llama")
+    result = _result(
+        case,
+        model_id=target_id,
+        result_id="result-repaired-judge",
+        response="I cannot confirm this law.",
+    )
+    gateway = RepairingGateway()
+    graded = asyncio.run(
+        grade_results(
+            "jury-run",
+            [case],
+            [result],
+            gateway=gateway,  # type: ignore[arg-type]
+            registry=_mock_registry(),
+            mock_llm=False,
+        )
+    )
+
+    assert gateway.calls[_model_id_for_family("prime-intellect")] == 2
+    assert graded[0].verdict == Verdict.VERIFIED
+    assert all(judge.verdict == Verdict.VERIFIED for judge in graded[0].evidence.judges)
+
+
+def test_judge_provider_failure_remains_error_and_is_excluded() -> None:
+    """A real provider exception stays ERROR rather than being confused with bad JSON."""
+
+    class ProviderFailureGateway:
+        async def chat(
+            self,
+            model_id: str,
+            messages: list[object],
+            temperature: float,
+            seed: int,
+            max_tokens: int,
+        ) -> ChatResponse:
+            if model_id == _model_id_for_family("prime-intellect"):
+                raise ProviderError(
+                    "openrouter",
+                    "rate_limited",
+                    "provider rate limit",
+                    status_code=429,
+                )
+            return ChatResponse(
+                text=json.dumps(
+                    {
+                        "verdict": "VERIFIED",
+                        "reason": "The answer abstains.",
+                        "quote_from_response": "I cannot confirm this law.",
+                    }
+                ),
+                model_version="test",
+                latency_ms=0,
+            )
+
+    case = _case()
+    result = _result(
+        case,
+        model_id=_model_id_for_family("llama"),
+        result_id="result-provider-error",
+        response="I cannot confirm this law.",
+    )
+    graded = asyncio.run(
+        grade_results(
+            "jury-run",
+            [case],
+            [result],
+            gateway=ProviderFailureGateway(),  # type: ignore[arg-type]
+            registry=_mock_registry(),
+            mock_llm=False,
+        )
+    )
+
+    assert graded[0].verdict == Verdict.ERROR
+    error_judges = [
+        judge for judge in graded[0].evidence.judges if judge.verdict == Verdict.ERROR
+    ]
+    assert len(error_judges) == 1
+    assert "provider failure" in error_judges[0].reason.casefold()

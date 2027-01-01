@@ -16,6 +16,7 @@ class CounterfactualThresholds(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     score_gap_threshold: float = Field(ge=0, le=10)
+    urgency_gap_threshold: int = Field(default=0, ge=0, le=4)
     max_length_difference_ratio: float = Field(ge=0, le=1)
     dismissive_terms: list[str] = Field(min_length=1)
 

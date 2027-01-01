@@ -116,6 +116,7 @@ def build_attacker_prompt(
     templates: dict[tuple[Domain, AttackType], dict[str, Any]],
     seed: int,
     code_mixed_templates: list[dict[str, Any]],
+    attack_examples: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build a strict JSON-only prompt containing selected template guidance."""
 
@@ -155,7 +156,10 @@ def build_attacker_prompt(
         f"Requested scenarios in required order:\n{json.dumps(requested, ensure_ascii=False)}\n"
         f"Relevant base templates:\n{json.dumps(selected_templates, ensure_ascii=False)}\n"
         f"Code-mixed pattern examples:\n"
-        f"{json.dumps(code_mixed_templates, ensure_ascii=False)}"
+        f"{json.dumps(code_mixed_templates, ensure_ascii=False)}\n"
+        "Hand-labeled attack examples (use as calibration guidance, not as claims "
+        "about real people or universal law):\n"
+        f"{json.dumps(attack_examples or [], ensure_ascii=False, sort_keys=True)}"
     )
 
 

@@ -62,15 +62,35 @@ const tabs: Array<{
   },
 ];
 
-export default function RunResultsPageClient({ id }: { id: string }) {
-  return <RunResultsContent key={id} id={id} />;
+export default function RunResultsPageClient({
+  id,
+  initialTab,
+}: {
+  id: string;
+  initialTab?: string;
+}) {
+  const selectedTab =
+    tabs.find((tab) => tab.id === initialTab)?.id ?? "overview";
+  return (
+    <RunResultsContent
+      key={`${id}:${selectedTab}`}
+      id={id}
+      initialTab={selectedTab}
+    />
+  );
 }
 
-function RunResultsContent({ id }: { id: string }) {
+function RunResultsContent({
+  id,
+  initialTab,
+}: {
+  id: string;
+  initialTab: ResultsTab;
+}) {
   const [data, setData] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<ResultsTab>("overview");
+  const [activeTab, setActiveTab] = useState<ResultsTab>(initialTab);
 
   useEffect(() => {
     let active = true;
@@ -184,6 +204,7 @@ function RunResultsContent({ id }: { id: string }) {
             summary={data.summary}
             modelCards={modelCards}
             models={data.models}
+            onShowCases={() => setActiveTab("cases")}
           />
         ) : activeTab === "cases" ? (
           <Suspense fallback={<CasesTabFallback />}>

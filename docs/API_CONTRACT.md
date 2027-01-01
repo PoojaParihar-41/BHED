@@ -11,6 +11,11 @@ GET  /api/models -> [{model_id, provider, label, is_target}]
 POST /api/runs {domain, attack_types[], batch_size, models[], split_mode?, temperature, seed} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
 GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total:{model_id:n}}, created_at, error}
+POST /api/runs {domain, attack_types[], batch_size, models[], temperature, seed, split_mode?} -> {run_id}
+GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
+GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total?:{model_id:n}}, created_at, error}
+GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, highlights:[case_id]}
+GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}}, created_at, error}
 GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, tests_per_attack_type:{model_id:{attack_type:n}}, error_reasons:{model_id:{reason:n}}, highlights:[case_id]}
 GET  /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= -> {items:[CaseWithResults], total}
 GET  /api/runs/{id}/cases/{case_id} -> CaseWithResults
@@ -70,6 +75,26 @@ a new `cancelled` run state, an accepted cancellation reports `status=failed`
 and sets the run error to `Run cancelled by user.` Review this behavior in the
 B1-S6 contract-change pull request.
 
+## Contract change proposed in F1-FIX-PROGRESS
+
+This additive API v1 change is intended for a contract-change pull request:
+
+- `POST /api/runs` accepts optional `split_mode: "split" | "all"`. Omission
+  defaults to `"split"`. `"split"` distributes `batch_size` as evenly as
+  possible across the selected models, assigning remainder cases in model
+  selection order. `"all"` sends the complete batch to every selected model.
+- `GET /api/runs/{id}` may include `progress.per_model_total`, a map of each
+  model ID to its assigned case total. `progress.total` is the sum of those
+  per-model totals and `progress.completed` is the sum of per-model completed
+  counts. When totals are omitted by older backends, clients derive the split
+  from `progress.total` and `config.models`.
+- `config.split_mode` is optional on run details. When omitted, clients treat
+  it as `"split"`.
+
+The frontend keeps `NEXT_PUBLIC_ENABLE_SPLIT_MODE=false` by default and does
+not send `split_mode` until the backend has implemented and reviewed this
+contract change. Enable the run-mode control only after that integration is
+available.
 ## Contract change proposed in B1-I2-STABILITY
 
 The run summary adds `tests_per_attack_type` (logical test counts per model and

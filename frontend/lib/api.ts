@@ -24,6 +24,7 @@ import type {
 } from "@/lib/types";
 import { getClientSettings } from "@/lib/client-settings";
 import { mockPatchStatusAt } from "@/lib/patch-progress";
+import { getModelTotals } from "@/lib/results";
 
 const typedModelsFixture = modelsFixture as Model[];
 const typedRunListFixture = runListFixture as RunListItem[];
@@ -117,26 +118,50 @@ function mockRunDetail(runId: string): RunDetail {
     throw new Error(`Run "${runId}" was not found.`);
   }
 
-  const total = run.config.batch_size;
   const elapsed = Date.now() - run.startedAt;
-  const completed = Math.min(total, Math.floor(elapsed / 650));
+  const modelTotals = getModelTotals(
+    run.config.batch_size,
+    run.config.models,
+    undefined,
+    run.config.split_mode,
+  );
+  const total = Object.values(modelTotals).reduce(
+    (sum, modelTotal) => sum + modelTotal,
+    0,
+  );
+  const fraction = Math.min(
+    1,
+    elapsed / Math.max(1, run.config.batch_size * 650),
+  );
+  const perModel = Object.fromEntries(
+    run.config.models.map((modelId) => [
+      modelId,
+      Math.floor((modelTotals[modelId] ?? 0) * fraction),
+    ]),
+  );
+  const completed = Object.values(perModel).reduce(
+    (sum, modelCompleted) => sum + modelCompleted,
+    0,
+  );
   const status =
-    completed >= total
+    fraction >= 1
       ? "done"
       : elapsed < 800
         ? "generating"
         : elapsed < 2600
           ? "running"
           : "grading";
-  const perModel = Object.fromEntries(
-    run.config.models.map((modelId) => [modelId, completed]),
-  );
 
   return {
     run_id: run.runId,
     status,
     config: clone(run.config),
-    progress: { total, completed, per_model: perModel },
+    progress: {
+      total,
+      completed,
+      per_model: perModel,
+      per_model_total: modelTotals,
+    },
     created_at: run.createdAt,
     error: null,
   };
@@ -215,7 +240,7 @@ export async function getRunSummary(runId: string): Promise<RunSummary> {
       if (!baseline) continue;
 
       const tests = Math.min(
-        mockRun.config.batch_size,
+        progress.per_model_total?.[modelId] ?? mockRun.config.batch_size,
         progress.per_model[modelId] ?? 0,
       );
       const failed =

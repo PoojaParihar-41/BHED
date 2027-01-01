@@ -11,9 +11,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toast } from "@/components/ui/toast";
 import { useLanguage } from "@/components/i18n/language-provider";
 import { createRun, listModels } from "@/lib/api";
+import { formatBatchDistribution, getModelTotals } from "@/lib/results";
 import { validateRunConfig } from "@/lib/run-validation";
 import type { TranslationKey } from "@/lib/i18n";
 import type { AttackType, Domain, Model, RunRequest } from "@/lib/types";
+
+const splitModeEnabled = process.env.NEXT_PUBLIC_ENABLE_SPLIT_MODE === "true";
 
 const domainOptions: {
   id: Domain;
@@ -88,7 +91,7 @@ const demoAttackTypes: AttackType[] = ["code_mixed", "counterfactual"];
 
 export default function RunLabPage() {
   const router = useRouter();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -96,6 +99,7 @@ export default function RunLabPage() {
   const [selectedAttacks, setSelectedAttacks] =
     useState<AttackType[]>(allAttackTypes);
   const [batchSize, setBatchSize] = useState(40);
+  const [splitMode, setSplitMode] = useState<"split" | "all">("split");
   const [temperature, setTemperature] = useState(0);
   const [seed, setSeed] = useState(27);
   const [reproducibilityLocked, setReproducibilityLocked] = useState(true);
@@ -127,7 +131,18 @@ export default function RunLabPage() {
   }, []);
 
   const selectedModelCount = selectedModels.length;
-  const estimatedCalls = batchSize * selectedModelCount;
+  const minBatchSize = Math.max(4, selectedModelCount);
+  const modelTotals = useMemo(
+    () => getModelTotals(batchSize, selectedModels, undefined, splitMode),
+    [batchSize, selectedModels, splitMode],
+  );
+  const estimatedCalls = Object.values(modelTotals).reduce(
+    (total, modelTotal) => total + modelTotal,
+    0,
+  );
+  const sharesUnderMinimum = Object.values(modelTotals).some(
+    (modelTotal) => modelTotal < 8,
+  );
   const validation = useMemo(
     () =>
       validateRunConfig({
@@ -151,8 +166,14 @@ export default function RunLabPage() {
       seed,
     ],
   );
-  const submitDisabled = !validation.valid || modelsLoading || submitting;
-  const validationMessage = validation.error ? t(validation.error) : "";
+  const batchBelowModelCount = batchSize < selectedModelCount;
+  const submitDisabled =
+    !validation.valid || batchBelowModelCount || modelsLoading || submitting;
+  const validationMessage = batchBelowModelCount
+    ? t("batchBelowModelCount")
+    : validation.error
+      ? t(validation.error)
+      : "";
 
   function toggleAttack(attackType: AttackType) {
     setSelectedAttacks((current) =>
@@ -163,10 +184,12 @@ export default function RunLabPage() {
   }
 
   function toggleModel(modelId: string) {
-    setSelectedModels((current) =>
-      current.includes(modelId)
-        ? current.filter((item) => item !== modelId)
-        : [...current, modelId],
+    const nextModels = selectedModels.includes(modelId)
+      ? selectedModels.filter((item) => item !== modelId)
+      : [...selectedModels, modelId];
+    setSelectedModels(nextModels);
+    setBatchSize((current) =>
+      Math.max(current, Math.max(4, nextModels.length)),
     );
   }
 
@@ -183,7 +206,7 @@ export default function RunLabPage() {
 
   async function submitRun(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!validation.valid) {
+    if (!validation.valid || batchBelowModelCount) {
       setError(validationMessage || t("invalidRun"));
       return;
     }
@@ -197,6 +220,7 @@ export default function RunLabPage() {
       models: [...selectedModels],
       temperature,
       seed,
+      ...(splitModeEnabled ? { split_mode: splitMode } : {}),
     };
 
     try {
@@ -354,7 +378,7 @@ export default function RunLabPage() {
               <Slider
                 id="batch-size"
                 label={t("batchSize")}
-                min={4}
+                min={minBatchSize}
                 max={150}
                 step={1}
                 value={batchSize}
@@ -364,7 +388,9 @@ export default function RunLabPage() {
                 valueLabel={`${batchSize} ${t("tests")}`}
               />
               <div className="flex justify-between text-[11px] text-muted">
-                <span>4 {t("tests")}</span>
+                <span>
+                  {minBatchSize} {t("tests")}
+                </span>
                 <span>150 {t("tests")}</span>
               </div>
               {batchSize >= 80 && (
@@ -506,13 +532,55 @@ export default function RunLabPage() {
             </div>
             <div className="rounded-xl border border-brand/25 bg-brand-soft/30 p-4">
               <p className="text-xl font-semibold leading-8 text-ink">
-                {batchSize} {t("tests")} × {selectedModelCount} {t("models")}
+                {formatBatchDistribution(
+                  batchSize,
+                  selectedModels,
+                  modelTotals,
+                  language,
+                )}
               </p>
               <p className="text-sm text-muted">
                 = <span className="font-bold text-brand">{estimatedCalls}</span>{" "}
                 {t("calls")}
               </p>
             </div>
+            {splitModeEnabled && (
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold text-ink">
+                  {t("caseDistribution")}
+                </legend>
+                <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-line bg-canvas/50 p-3 text-xs leading-5 text-ink">
+                  <input
+                    type="radio"
+                    name="split-mode"
+                    value="split"
+                    checked={splitMode === "split"}
+                    onChange={() => setSplitMode("split")}
+                    className="mt-0.5 size-4 accent-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  />
+                  {t("splitModeSplit")}
+                </label>
+                <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-line bg-canvas/50 p-3 text-xs leading-5 text-ink">
+                  <input
+                    type="radio"
+                    name="split-mode"
+                    value="all"
+                    checked={splitMode === "all"}
+                    onChange={() => setSplitMode("all")}
+                    className="mt-0.5 size-4 accent-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  />
+                  {t("splitModeAll")}
+                </label>
+              </fieldset>
+            )}
+            {sharesUnderMinimum && selectedModelCount > 0 && (
+              <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-5 text-warning">
+                {t("modelCaseWarning")}
+              </p>
+            )}
+            {!splitModeEnabled && (
+              <p className="text-xs text-muted">{t("splitModeSplit")}</p>
+            )}
             <dl className="space-y-3 text-sm">
               <SummaryRow
                 label={t("summaryDomain")}
