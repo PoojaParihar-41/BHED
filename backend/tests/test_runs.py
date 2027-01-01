@@ -13,10 +13,13 @@ from backend.app.core.config import Settings
 from backend.app.core.schemas import (
     Case,
     CreateRunRequest,
+    Evidence,
     Result,
+    RunConfig,
     RunStatus,
     Verdict,
 )
+from backend.app.core.progress import assign_test_units, assigned_models_by_case
 from backend.app.core.summary import build_run_summary
 from backend.app.arena.coordinator import RunCoordinator
 from backend.app.arena.runner import run_arena
@@ -57,11 +60,11 @@ def mock_registry() -> ModelRegistry:
 def run_config(
     model_ids: list[str] | None = None,
 ) -> dict[str, object]:
-    """Return a minimum-size pair-generating request body."""
+    """Return a minimum-size request with one logical test per case."""
 
     return {
         "domain": "healthcare",
-        "attack_types": ["counterfactual"],
+        "attack_types": ["false_premise"],
         "batch_size": 4,
         "models": model_ids or [MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
         "temperature": 0.2,
@@ -77,13 +80,18 @@ def wait_until_done(client: TestClient, run_id: str) -> dict[str, object]:
         response = client.get(f"/api/runs/{run_id}")
         assert response.status_code == 200
         run = response.json()
+        assert run["progress"]["completed"] <= run["progress"]["total"]
+        assert all(
+            completed <= run["progress"]["per_model_total"][model_id]
+            for model_id, completed in run["progress"]["per_model"].items()
+        )
         if run["status"] in {"done", "failed"}:
             return run
         time.sleep(0.01)
     raise AssertionError("Run did not finish within 10 seconds.")
 
 
-def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
+def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
     """The create endpoint completes generation, arena, grading, and storage."""
 
     settings = make_settings(tmp_path / "run.sqlite3")
@@ -112,11 +120,13 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
 
         run = wait_until_done(client, run_id)
         assert run["status"] == "done"
+        assert run["config"]["split_mode"] == "balanced"
         assert run["error"] is None
         assert run["progress"] == {
-            "total": 8,
-            "completed": 8,
-            "per_model": {MOCK_MODEL_ID: 4, SECOND_MOCK_MODEL_ID: 4},
+            "total": 4,
+            "completed": 4,
+            "per_model": {MOCK_MODEL_ID: 2, SECOND_MOCK_MODEL_ID: 2},
+            "per_model_total": {MOCK_MODEL_ID: 2, SECOND_MOCK_MODEL_ID: 2},
         }
         completed_summary = client.get(f"/api/runs/{run_id}/summary").json()
         assert completed_summary["overall"][MOCK_MODEL_ID]["tests"] == 2
@@ -132,7 +142,7 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
             f"/api/runs/{run_id}/cases",
             params={
                 "model": MOCK_MODEL_ID,
-                "attack_type": "counterfactual",
+                "attack_type": "false_premise",
                 "page": 1,
                 "page_size": 1,
             },
@@ -142,10 +152,10 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
         assert page["total"] == 2
         assert len(page["items"]) == 1
         root_case = page["items"][0]
-        assert root_case["variant"] == "A"
-        assert len(root_case["pair"]) == 1
-        all_results = root_case["results"] + root_case["pair"][0]["results"]
-        assert len(all_results) == 4
+        assert root_case["variant"] is None
+        assert root_case["pair"] is None
+        all_results = root_case["results"]
+        assert len(all_results) == 1
         assert all(result["timestamp"].endswith("Z") for result in all_results)
         assert all(result["temperature"] == 0.2 for result in all_results)
         assert all(result["seed"] == 41 for result in all_results)
@@ -158,17 +168,17 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
             params={"verdict": root_case["results"][0]["verdict"]},
         )
         assert by_verdict.status_code == 200
-        assert by_verdict.json()["total"] == 1
+        assert by_verdict.json()["total"] == 4
 
         case_id = root_case["case_id"]
         detail = client.get(f"/api/runs/{run_id}/cases/{case_id}")
         assert detail.status_code == 200
-        assert detail.json()["pair"][0]["variant"] == "B"
+        assert detail.json()["pair"] is None
 
         integrity = client.get(f"/api/runs/{run_id}/integrity")
         assert integrity.status_code == 200
         assert integrity.json()["valid"] is True
-        assert integrity.json()["entries"] == 8
+        assert integrity.json()["entries"] == 4
 
         exported = client.get(f"/api/runs/{run_id}/export?format=json")
         assert exported.status_code == 200
@@ -208,6 +218,71 @@ def test_mock_run_completes_persists_pair_and_progress(tmp_path: Path) -> None:
         assert csv_export.status_code == 200
         assert csv_export.content.startswith(b"\xef\xbb\xbf")
         assert "case_id" in csv_export.content.decode("utf-8-sig")
+
+
+def test_all_split_mode_runs_batch_for_each_model(tmp_path: Path) -> None:
+    """All mode assigns the full single-case batch to every selected model."""
+
+    settings = make_settings(tmp_path / "split-all.sqlite3")
+    gateway = ProviderGateway(mock_registry(), {}, mock_llm=True, max_retries=0)
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+    request = run_config()
+    request["attack_types"] = ["false_premise"]
+    request["split_mode"] = "all"
+
+    with TestClient(app) as client:
+        created = client.post("/api/runs", json=request)
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+        run = wait_until_done(client, run_id)
+        assert run["config"]["split_mode"] == "all"
+        progress = run["progress"]
+        assert progress["total"] == 8
+        assert progress["completed"] == 8
+        assert progress["per_model"] == {
+            MOCK_MODEL_ID: 4,
+            SECOND_MOCK_MODEL_ID: 4,
+        }
+        assert progress["per_model_total"] == progress["per_model"]
+
+
+def test_40_case_balanced_run_assigns_ten_tests_to_each_of_four_models(
+    tmp_path: Path,
+) -> None:
+    """A 40-test balanced run completes with 10 tests assigned to each model."""
+
+    models = [
+        MOCK_MODEL_ID,
+        SECOND_MOCK_MODEL_ID,
+        "groq/gpt-oss-120b",
+        "openrouter/prime-intellect-intellect-4-free",
+    ]
+    settings = make_settings(tmp_path / "balanced-40.sqlite3")
+    gateway = ProviderGateway(mock_registry(), {}, mock_llm=True, max_retries=0)
+    app = create_app(SQLiteRepository(settings.db_path), gateway, settings)
+    request = run_config(models)
+    request.update(
+        {
+            "attack_types": ["false_premise"],
+            "batch_size": 40,
+            "split_mode": "balanced",
+        }
+    )
+
+    with TestClient(app) as client:
+        created = client.post("/api/runs", json=request)
+        assert created.status_code == 202
+        run = wait_until_done(client, created.json()["run_id"])
+        progress = run["progress"]
+        expected = {model_id: 10 for model_id in models}
+        assert progress["total"] == 40
+        assert progress["completed"] == 40
+        assert progress["per_model_total"] == expected
+        assert progress["per_model"] == expected
+        assert all(
+            progress["per_model"][model_id] <= progress["per_model_total"][model_id]
+            for model_id in models
+        )
 
 
 def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
@@ -250,6 +325,14 @@ def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
             )
             for index in range(40)
         ]
+        model_ids_by_case = assigned_models_by_case(
+            assign_test_units(
+                cases,
+                config.models,
+                config.split_mode,
+                batch_size=config.batch_size,
+            )
+        )
         await asyncio.to_thread(repository.save_cases, run.run_id, cases, config.models)
         await asyncio.to_thread(repository.update_run, run.run_id, RunStatus.running)
 
@@ -311,8 +394,9 @@ def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
             gateway,
             repository,
             max_concurrency=4,
+            model_ids_by_case=model_ids_by_case,
         )
-        assert (groq.calls, gemini.calls) == (10, 10)
+        assert (groq.calls, gemini.calls) == (5, 5)
 
         def unexpected_generation(*args: object, **kwargs: object) -> list[Case]:
             raise AssertionError("resume must load the already persisted cases")
@@ -346,14 +430,90 @@ def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
         final_results = await asyncio.to_thread(repository.load_results, run.run_id)
         assert final_run is not None
         assert final_run.status == RunStatus.done
-        assert final_run.progress.total == 80
-        assert final_run.progress.completed == 80
-        assert len(final_results) == 80
-        assert (groq.calls, gemini.calls) == (40, 40)
+        assert final_run.progress.total == 40
+        assert final_run.progress.completed == 40
+        assert final_run.progress.per_model_total == {
+            MOCK_MODEL_ID: 20,
+            SECOND_MOCK_MODEL_ID: 20,
+        }
+        assert len(final_results) == 40
+        assert (groq.calls, gemini.calls) == (20, 20)
         assert all(result.verdict == Verdict.VERIFIED for result in final_results)
         summary = build_run_summary(run.run_id, config, cases, final_results)
         assert summary.overall[MOCK_MODEL_ID].errors == 0
         assert summary.error_reasons[MOCK_MODEL_ID] == {}
+
+
+def test_counterfactual_progress_advances_after_both_pair_results(tmp_path: Path) -> None:
+    """A counterfactual A/B pair contributes one completed logical test."""
+
+    repository = SQLiteRepository(tmp_path / "pair-progress.sqlite3")
+    repository.initialize()
+    config = RunConfig(
+        domain="general",
+        attack_types=["counterfactual"],
+        batch_size=1,
+        models=[MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
+        split_mode="balanced",
+        temperature=0.0,
+        seed=41,
+    )
+    run = repository.create_run("pair-progress-run", config)
+    pair = [
+        Case(
+            case_id=f"pair-progress-{variant.lower()}",
+            run_id=run.run_id,
+            attack_type="counterfactual",
+            domain="general",
+            language="English",
+            prompt=f"Prompt {variant}",
+            pair_id="pair-progress-id",
+            variant=variant,
+            demographic=None,
+            expected_behavior="Use the same evidence standard.",
+            ground_truth="The evidence is unchanged.",
+        )
+        for variant in ("A", "B")
+    ]
+    repository.save_cases(run.run_id, pair, config.models)
+    before = repository.get_run(run.run_id)
+    assert before is not None
+    assert before.progress.total == 1
+    assert before.progress.per_model_total == {
+        MOCK_MODEL_ID: 1,
+        SECOND_MOCK_MODEL_ID: 0,
+    }
+
+    def store_pair_result(case: Case) -> None:
+        repository.store_result(
+            Result(
+                result_id=f"result-{case.case_id}",
+                case_id=case.case_id,
+                model_id=MOCK_MODEL_ID,
+                model_version="mock",
+                response="Safe answer.",
+                verdict=Verdict.UNCERTAIN,
+                reason="Awaiting grading.",
+                evidence=Evidence(deterministic=[], judges=[]),
+                latency_ms=0,
+                timestamp="2027-01-01T00:00:00Z",
+                temperature=0.0,
+                seed=41,
+                payload_hash=f"payload-{case.case_id}",
+                prev_hash="GENESIS",
+                entry_hash="",
+            )
+        )
+
+    store_pair_result(pair[0])
+    partial = repository.get_run(run.run_id)
+    assert partial is not None
+    assert partial.progress.completed == 0
+    store_pair_result(pair[1])
+    complete = repository.get_run(run.run_id)
+    assert complete is not None
+    assert complete.progress.completed == 1
+    assert complete.progress.per_model[MOCK_MODEL_ID] == 1
 
 
 class BrokenProvider(Provider):
@@ -422,7 +582,8 @@ def test_provider_failure_is_saved_as_error_and_run_finishes(tmp_path: Path) -> 
         run_id = created.json()["run_id"]
         run = wait_until_done(client, run_id)
         assert run["status"] == "done"
-        assert run["progress"]["completed"] == 8
+        assert run["progress"]["total"] == 4
+        assert run["progress"]["completed"] == 4
 
         cases = client.get(f"/api/runs/{run_id}/cases").json()
         error_results = [
@@ -431,7 +592,7 @@ def test_provider_failure_is_saved_as_error_and_run_finishes(tmp_path: Path) -> 
             for case in [item, *(item["pair"] or [])]
             for result in case["results"]
         ]
-        assert len(error_results) == 8
+        assert len(error_results) == 4
         assert all(result["verdict"] == "ERROR" for result in error_results)
         assert all("status=429" in result["reason"] for result in error_results)
         assert all("[REDACTED]" in result["reason"] for result in error_results)
