@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import Iterator
 
 from ..core.config import PROJECT_ROOT, get_settings
+from ..core.progress import (
+    assign_test_units,
+    assigned_test_totals,
+    completed_test_counts,
+    logical_test_units,
+    per_model_case_totals,
+)
 from ..core.schemas import (
     Case,
     CasePage,
@@ -21,6 +28,7 @@ from ..core.schemas import (
     RunListItem,
     RunProgress,
     RunStatus,
+    SplitMode,
     Verdict,
 )
 from .hash_chain import (
@@ -100,6 +108,7 @@ class SQLiteRepository:
                     progress_total INTEGER NOT NULL DEFAULT 0,
                     progress_completed INTEGER NOT NULL DEFAULT 0,
                     per_model_json TEXT NOT NULL DEFAULT '{}',
+                    per_model_total_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL,
                     error TEXT
                 );
@@ -161,6 +170,16 @@ class SQLiteRepository:
                 connection.execute(
                     "ALTER TABLE runs ADD COLUMN genesis_hash TEXT NOT NULL DEFAULT ''"
                 )
+            if "per_model_total_json" not in run_columns:
+                connection.execute(
+                    "ALTER TABLE runs ADD COLUMN per_model_total_json TEXT NOT NULL DEFAULT '{}'"
+                )
+                for row in connection.execute("SELECT id FROM runs").fetchall():
+                    self._reconcile_progress(connection, row["id"])
+            for row in connection.execute(
+                "SELECT id FROM runs WHERE per_model_total_json = '{}'"
+            ).fetchall():
+                self._reconcile_progress(connection, row["id"])
             legacy_runs = connection.execute(
                 "SELECT id FROM runs WHERE genesis_hash = ''"
             ).fetchall()
@@ -178,19 +197,33 @@ class SQLiteRepository:
                 """,
                 (iso_utc(),),
             )
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+                VALUES (3, ?)
+                """,
+                (iso_utc(),),
+            )
 
     def create_run(self, run_id: str, config: RunConfig) -> RunDetail:
         """Persist a queued run and initialize per-model progress counters."""
 
         created_at = iso_utc()
         per_model = {model_id: 0 for model_id in config.models}
+        per_model_total = per_model_case_totals(
+            config.batch_size,
+            config.models,
+            config.split_mode,
+        )
+        progress_total = sum(per_model_total.values())
         with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO runs(
                     id, domain, genesis_hash, status, config_json, progress_total,
-                    progress_completed, per_model_json, created_at, error
-                ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, NULL)
+                    progress_completed, per_model_json, per_model_total_json,
+                    created_at, error
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL)
                 """,
                 (
                     run_id,
@@ -198,7 +231,9 @@ class SQLiteRepository:
                     run_genesis_hash(run_id),
                     RunStatus.queued.value,
                     config.model_dump_json(),
+                    progress_total,
                     json.dumps(per_model, sort_keys=True),
+                    json.dumps(per_model_total, sort_keys=True),
                     created_at,
                 ),
             )
@@ -206,7 +241,12 @@ class SQLiteRepository:
             run_id=run_id,
             status=RunStatus.queued,
             config=config,
-            progress=RunProgress(total=0, completed=0, per_model=per_model),
+            progress=RunProgress(
+                total=progress_total,
+                completed=0,
+                per_model=per_model,
+                per_model_total=per_model_total,
+            ),
             created_at=created_at,
             error=None,
         )
@@ -406,40 +446,16 @@ class SQLiteRepository:
                     for case in cases
                 ],
             )
-            case_count = connection.execute(
-                "SELECT COUNT(*) FROM cases WHERE run_id = ?",
+            config_row = connection.execute(
+                "SELECT config_json FROM runs WHERE id = ?",
                 (run_id,),
-            ).fetchone()[0]
-            result_counts = connection.execute(
-                """
-                SELECT r.model_id, COUNT(*) AS result_count
-                FROM results r JOIN cases c ON c.case_id = r.case_id
-                WHERE c.run_id = ?
-                GROUP BY r.model_id
-                """,
-                (run_id,),
-            ).fetchall()
-            per_model_counts = {
-                row["model_id"]: row["result_count"] for row in result_counts
-            }
-            per_model = {
-                model_id: per_model_counts.get(model_id, 0)
-                for model_id in model_ids
-            }
-            completed = sum(per_model.values())
-            connection.execute(
-                """
-                UPDATE runs
-                SET progress_total = ?, progress_completed = ?, per_model_json = ?
-                WHERE id = ?
-                """,
-                (
-                    case_count * len(model_ids),
-                    completed,
-                    json.dumps(per_model, sort_keys=True),
-                    run_id,
-                ),
-            )
+            ).fetchone()
+            if config_row is None:
+                raise KeyError(f"Run {run_id} was not found.")
+            config = RunConfig.model_validate_json(config_row["config_json"])
+            if model_ids != config.models:
+                raise ValueError("Case model IDs do not match the persisted run config.")
+            self._reconcile_progress(connection, run_id)
 
     def store_result(self, result: Result) -> Result:
         """Append a result to the run's hash chain and return its stored form."""
@@ -487,22 +503,74 @@ class SQLiteRepository:
                     chained.model_dump_json(),
                 ),
             )
-            progress_row = connection.execute(
-                "SELECT per_model_json FROM runs WHERE id = ?",
-                (run_row["id"],),
-            ).fetchone()
-            if progress_row is not None:
-                per_model = json.loads(progress_row["per_model_json"])
-                per_model[chained.model_id] = per_model.get(chained.model_id, 0) + 1
-                connection.execute(
-                    """
-                    UPDATE runs
-                    SET progress_completed = progress_completed + 1, per_model_json = ?
-                    WHERE id = ?
-                    """,
-                    (json.dumps(per_model, sort_keys=True), run_row["id"]),
-                )
+            self._reconcile_progress(connection, run_row["id"])
         return chained
+
+    @staticmethod
+    def _reconcile_progress(connection: sqlite3.Connection, run_id: str) -> None:
+        """Recompute logical progress from assigned test units and stored results."""
+
+        run_row = connection.execute(
+            "SELECT config_json FROM runs WHERE id = ?",
+            (run_id,),
+        ).fetchone()
+        if run_row is None:
+            return
+        raw_config = json.loads(run_row["config_json"])
+        config = RunConfig.model_validate(raw_config)
+        legacy_split_mode = "split_mode" not in raw_config
+        case_rows = connection.execute(
+            "SELECT * FROM cases WHERE run_id = ? ORDER BY rowid",
+            (run_id,),
+        ).fetchall()
+        if case_rows:
+            cases = [_case_from_row(row) for row in case_rows]
+            allocation_batch_size = (
+                len(logical_test_units(cases))
+                if legacy_split_mode
+                else config.batch_size
+            )
+            assignments = assign_test_units(
+                cases,
+                config.models,
+                SplitMode.all if legacy_split_mode else config.split_mode,
+                batch_size=allocation_batch_size,
+            )
+            per_model_total = assigned_test_totals(assignments)
+            result_rows = connection.execute(
+                """
+                SELECT r.case_id, r.model_id
+                FROM results r JOIN cases c ON c.case_id = r.case_id
+                WHERE c.run_id = ?
+                """,
+                (run_id,),
+            ).fetchall()
+            completed_pairs = {
+                (row["case_id"], row["model_id"]) for row in result_rows
+            }
+            per_model = completed_test_counts(assignments, completed_pairs)
+        else:
+            per_model_total = per_model_case_totals(
+                config.batch_size,
+                config.models,
+                SplitMode.all if legacy_split_mode else config.split_mode,
+            )
+            per_model = {model_id: 0 for model_id in config.models}
+        connection.execute(
+            """
+            UPDATE runs
+            SET progress_total = ?, progress_completed = ?,
+                per_model_json = ?, per_model_total_json = ?
+            WHERE id = ?
+            """,
+            (
+                sum(per_model_total.values()),
+                sum(per_model.values()),
+                json.dumps(per_model, sort_keys=True),
+                json.dumps(per_model_total, sort_keys=True),
+                run_id,
+            ),
+        )
 
     def update_results(self, results: list[Result]) -> None:
         """Replace graded result payloads and rebuild the hash chain in order."""
@@ -834,6 +902,7 @@ def _run_detail_from_row(row: sqlite3.Row) -> RunDetail:
             total=row["progress_total"],
             completed=row["progress_completed"],
             per_model=json.loads(row["per_model_json"]),
+            per_model_total=json.loads(row["per_model_total_json"]),
         ),
         created_at=row["created_at"],
         error=row["error"],

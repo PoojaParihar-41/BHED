@@ -6,13 +6,18 @@
     "attack_types": ["counterfactual", "false_premise"],
     "batch_size": 2,
     "models": ["mock-groq-llama-3.3-70b", "mock-gemini-2.0-flash"],
+    "split_mode": "all",
     "temperature": 0.2,
     "seed": 41
   },
   "progress": {
-    "total": 2,
-    "completed": 2,
+    "total": 4,
+    "completed": 4,
     "per_model": {
+      "mock-groq-llama-3.3-70b": 2,
+      "mock-gemini-2.0-flash": 2
+    },
+    "per_model_total": {
       "mock-groq-llama-3.3-70b": 2,
       "mock-gemini-2.0-flash": 2
     }

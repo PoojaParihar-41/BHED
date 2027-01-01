@@ -7,12 +7,14 @@ from uuid import uuid4
 
 from ..core.config import Settings
 from ..core.interfaces import generate_cases, grade_results
+from ..core.progress import assign_test_units, assigned_models_by_case, logical_test_units
 from ..core.schemas import (
     Case,
     Result,
     RunConfig,
     RunCancellationResponse,
     RunStatus,
+    SplitMode,
     Verdict,
 )
 from ..core.structured_logging import reset_run_id, set_run_id
@@ -107,6 +109,14 @@ class RunCoordinator:
             self.repository.load_cases,
             source_run_id,
         )
+        replay_config = source.config
+        if "split_mode" not in source.config.model_fields_set and source_cases:
+            replay_config = source.config.model_copy(
+                update={
+                    "batch_size": len(logical_test_units(source_cases)),
+                    "split_mode": SplitMode.all,
+                }
+            )
         replay_run_id = str(uuid4())
         pair_ids: dict[str, str] = {}
         replay_cases: list[Case] = []
@@ -126,7 +136,7 @@ class RunCoordinator:
                     }
                 )
             )
-        return await self.submit(source.config, cases_override=replay_cases)
+        return await self.submit(replay_config, cases_override=replay_cases)
 
     async def cancel(self, run_id: str) -> RunCancellationResponse | None:
         """Cancel active work using the existing terminal ``failed`` status."""
@@ -204,6 +214,20 @@ class RunCoordinator:
                 cases,
                 run.config.models,
             )
+            legacy_config = "split_mode" not in run.config.model_fields_set
+            allocation_batch_size = (
+                len(logical_test_units(cases))
+                if legacy_config
+                else run.config.batch_size
+            )
+            model_ids_by_case = assigned_models_by_case(
+                assign_test_units(
+                    cases,
+                    run.config.models,
+                    SplitMode.all if legacy_config else run.config.split_mode,
+                    batch_size=allocation_batch_size,
+                )
+            )
 
             results = await asyncio.to_thread(self.repository.load_results, run_id)
             completed_pairs = {
@@ -220,6 +244,7 @@ class RunCoordinator:
                     self.repository,
                     max_concurrency=self.settings.max_concurrency,
                     completed_pairs=completed_pairs,
+                    model_ids_by_case=model_ids_by_case,
                 )
                 results.extend(chunk_results)
                 completed_pairs.update(
