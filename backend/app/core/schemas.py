@@ -56,6 +56,9 @@ class SplitMode(str, Enum):
     """How requested cases are assigned to selected models."""
 
     split = "split"
+    """How requested logical test cases are assigned across selected models."""
+
+    balanced = "balanced"
     all = "all"
 
 
@@ -114,6 +117,7 @@ class CreateRunRequest(RunConfig):
     batch_size: int = Field(ge=4, le=150)
     models: list[str] = Field(min_length=2)
     split_mode: SplitMode = SplitMode.split
+    split_mode: SplitMode = SplitMode.balanced
 
 
 class CreateRunResponse(ApiModel):

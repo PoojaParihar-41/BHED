@@ -13,6 +13,7 @@ def per_model_case_totals(
     split_mode: SplitMode,
 ) -> dict[str, int]:
     """Return planned logical-test counts in selected-model order."""
+    """Return planned logical test counts for each selected model."""
 
     if not model_ids:
         return {}
@@ -27,6 +28,7 @@ def per_model_case_totals(
 
 def logical_test_units(cases: Sequence[Case]) -> list[TestUnit]:
     """Group both physical counterfactual variants as one logical test."""
+    """Group both physical variants of a counterfactual case as one test."""
 
     pair_members: dict[str, list[Case]] = {}
     for case in cases:
@@ -46,6 +48,11 @@ def logical_test_units(cases: Sequence[Case]) -> list[TestUnit]:
             tuple(
                 sorted(
                     pair_members[case.pair_id],
+        members = pair_members[case.pair_id]
+        units.append(
+            tuple(
+                sorted(
+                    members,
                     key=lambda member: (member.variant != "A", member.case_id),
                 )
             )
@@ -61,6 +68,7 @@ def assign_test_units(
     batch_size: int,
 ) -> dict[str, list[TestUnit]]:
     """Assign logical tests deterministically, keeping A/B pairs together."""
+    """Assign logical tests deterministically, keeping counterfactual pairs together."""
 
     units = logical_test_units(cases)
     if len(units) != batch_size:
@@ -86,6 +94,7 @@ def assigned_models_by_case(
     assignments: dict[str, list[TestUnit]],
 ) -> dict[str, tuple[str, ...]]:
     """Map each physical case row to its assigned model ID(s)."""
+    """Return model IDs for every physical case in each logical test unit."""
 
     result: dict[str, list[str]] = {}
     for model_id, units in assignments.items():
@@ -93,6 +102,10 @@ def assigned_models_by_case(
             for case in unit:
                 result.setdefault(case.case_id, []).append(model_id)
     return {case_id: tuple(models) for case_id, models in result.items()}
+    return {
+        case_id: tuple(model_ids)
+        for case_id, model_ids in result.items()
+    }
 
 
 def assigned_test_totals(
@@ -101,6 +114,12 @@ def assigned_test_totals(
     """Count logical tests assigned to each model."""
 
     return {model_id: len(units) for model_id, units in assignments.items()}
+    """Count logical tests allocated to each model."""
+
+    return {
+        model_id: len(units)
+        for model_id, units in assignments.items()
+    }
 
 
 def completed_test_counts(
@@ -108,6 +127,7 @@ def completed_test_counts(
     completed_case_model_pairs: set[tuple[str, str]],
 ) -> dict[str, int]:
     """Count tests only after all physical case rows in the unit are complete."""
+    """Count logical tests with every physical result persisted."""
 
     return {
         model_id: sum(
