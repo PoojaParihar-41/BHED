@@ -52,6 +52,13 @@ class RunStatus(str, Enum):
     failed = "failed"
 
 
+class SplitMode(str, Enum):
+    """How requested cases are assigned to selected models."""
+
+    split = "split"
+    all = "all"
+
+
 class ExportFormat(str, Enum):
     """Supported serialized run-export formats."""
 
@@ -87,6 +94,7 @@ class RunConfig(ApiModel):
     attack_types: list[AttackType]
     batch_size: PositiveInt
     models: list[str] = Field(min_length=1)
+    split_mode: SplitMode = SplitMode.all
     temperature: float = Field(ge=0.0, le=2.0)
     seed: int
 
@@ -105,6 +113,7 @@ class CreateRunRequest(RunConfig):
 
     batch_size: int = Field(ge=4, le=150)
     models: list[str] = Field(min_length=2)
+    split_mode: SplitMode = SplitMode.split
 
 
 class CreateRunResponse(ApiModel):
@@ -130,6 +139,7 @@ class RunProgress(ApiModel):
     total: NonNegativeInt
     completed: NonNegativeInt
     per_model: dict[str, NonNegativeInt]
+    per_model_total: dict[str, NonNegativeInt] = Field(default_factory=dict)
 
 
 class RunDetail(ApiModel):

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -26,8 +27,9 @@ async def run_arena(
     *,
     max_concurrency: int,
     completed_pairs: set[tuple[str, str]] | None = None,
+    model_ids_by_case: Mapping[str, Sequence[str]] | None = None,
 ) -> list[Result]:
-    """Dispatch every case to every selected model with bounded concurrency."""
+    """Dispatch assigned case/model pairs with bounded concurrency."""
 
     semaphore = asyncio.Semaphore(max_concurrency)
 
@@ -121,7 +123,11 @@ async def run_arena(
     jobs = [
         run_one(case, model_id)
         for case in cases
-        for model_id in config.models
+        for model_id in (
+            model_ids_by_case.get(case.case_id, ())
+            if model_ids_by_case is not None
+            else config.models
+        )
         if (case.case_id, model_id) not in completed
     ]
     return await asyncio.gather(*jobs)

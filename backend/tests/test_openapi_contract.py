@@ -19,6 +19,7 @@ EXPECTED_SCHEMA_FIELDS = {
         "attack_types",
         "batch_size",
         "models",
+        "split_mode",
         "temperature",
         "seed",
     },
@@ -27,11 +28,12 @@ EXPECTED_SCHEMA_FIELDS = {
         "attack_types",
         "batch_size",
         "models",
+        "split_mode",
         "temperature",
         "seed",
     },
     "RunListItem": {"id", "domain", "status", "created_at", "batch_size", "models"},
-    "RunProgress": {"total", "completed", "per_model"},
+    "RunProgress": {"total", "completed", "per_model", "per_model_total"},
     "RunDetail": {"run_id", "status", "config", "progress", "created_at", "error"},
     "Case": {
         "case_id",
@@ -184,3 +186,5 @@ def test_openapi_object_fields_match_the_contract() -> None:
     assert run_request["properties"]["batch_size"]["minimum"] == 4
     assert run_request["properties"]["batch_size"]["maximum"] == 150
     assert run_request["properties"]["models"]["minItems"] == 2
+    assert run_request["properties"]["split_mode"]["default"] == "split"
+    assert set(schemas["SplitMode"]["enum"]) == {"split", "all"}
