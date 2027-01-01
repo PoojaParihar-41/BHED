@@ -13,10 +13,8 @@ GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, mode
 GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total:{model_id:n}}, created_at, error}
 POST /api/runs {domain, attack_types[], batch_size, models[], temperature, seed, split_mode?} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
-GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total?:{model_id:n}}, created_at, error}
+GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total:{model_id:n}}, created_at, error}
 GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, highlights:[case_id]}
-GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}}, created_at, error}
-GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, tests_per_attack_type:{model_id:{attack_type:n}}, error_reasons:{model_id:{reason:n}}, highlights:[case_id]}
 GET  /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= -> {items:[CaseWithResults], total}
 GET  /api/runs/{id}/cases/{case_id} -> CaseWithResults
 GET  /api/runs/{id}/export?format=json|csv -> file download
@@ -28,6 +26,15 @@ GET  /api/patches/{patch_id} -> Patch
 ```
 
 Run creation validates `batch_size` in the inclusive range 4–150 and requires at
+least two distinct model IDs. `split_mode` is optional and defaults to `split`.
+`split` divides logical tests by quotient/remainder in model-selection order;
+`all` assigns each logical test to every selected model. A counterfactual A/B
+pair is one logical test and both variants stay assigned to the same model.
+
+`progress.per_model_total` contains each model's assigned logical-test total.
+`progress.total` is the sum of those totals; `progress.per_model` and
+`progress.completed` count completed logical tests. A counterfactual pair
+increments progress only after both variants finish.
 least two distinct model IDs. `batch_size` is the number of logical tests;
 counterfactual A/B variants are one logical test. `split_mode` is optional and
 defaults to `balanced`; `all` runs every logical test on every selected model.
@@ -61,6 +68,13 @@ Patch: {patch_id, run_id, model_id, status, guardrail_prompt, output_rule, faile
 - Run status: `queued | generating | running | grading | done | failed`
 - All timestamps are ISO-8601 UTC. Errors use `{error:{code,message}}` with proper HTTP status.
 
+## Contract change proposed in B1-PER-MODEL-TOTAL
+
+This additive v1 change adds optional `split_mode: "split" | "all"` to
+`POST /api/runs`/`RunConfig` and `per_model_total` to `RunProgress`. Review and
+merge it through the B1-PER-MODEL-TOTAL contract-change pull request before
+frontend consumers rely on the fields.
+
 ## Contract change proposed in B1-S5
 
 The overall summary metric adds `ci_low` and `ci_high` (95% Wilson interval).
@@ -82,12 +96,13 @@ This additive API v1 change is intended for a contract-change pull request:
 - `POST /api/runs` accepts optional `split_mode: "split" | "all"`. Omission
   defaults to `"split"`. `"split"` distributes `batch_size` as evenly as
   possible across the selected models, assigning remainder cases in model
-  selection order. `"all"` sends the complete batch to every selected model.
-- `GET /api/runs/{id}` may include `progress.per_model_total`, a map of each
-  model ID to its assigned case total. `progress.total` is the sum of those
-  per-model totals and `progress.completed` is the sum of per-model completed
-  counts. When totals are omitted by older backends, clients derive the split
-  from `progress.total` and `config.models`.
+  selection order. `"all"` sends the complete logical-test batch to every
+  selected model. A counterfactual A/B pair is one logical test; both variants
+  are assigned to the same model.
+- `GET /api/runs/{id}` returns `progress.per_model_total`, a map of each model ID
+  to its assigned logical-test total. `progress.total` is the sum of those
+  totals and `progress.completed` is the sum of per-model completed logical
+  tests.
 - `config.split_mode` is optional on run details. When omitted, clients treat
   it as `"split"`.
 

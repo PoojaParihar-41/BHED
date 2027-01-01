@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from ..core.config import Settings
 from ..core.interfaces import generate_cases, grade_results
+from ..core.progress import assign_test_units, assigned_models_by_case, logical_test_units
 from ..core.progress import (
     assign_test_units,
     assigned_models_by_case,
@@ -219,11 +220,18 @@ class RunCoordinator:
                 run.config.models,
             )
             legacy_config = "split_mode" not in run.config.model_fields_set
+            allocation_batch_size = (
+                len(logical_test_units(cases))
+                if legacy_config
+                else run.config.batch_size
+            )
+            model_ids_by_case = assigned_models_by_case(
             model_assignments = assigned_models_by_case(
                 assign_test_units(
                     cases,
                     run.config.models,
                     SplitMode.all if legacy_config else run.config.split_mode,
+                    batch_size=allocation_batch_size,
                     batch_size=(
                         len(logical_test_units(cases))
                         if legacy_config
@@ -247,6 +255,7 @@ class RunCoordinator:
                     self.repository,
                     max_concurrency=self.settings.max_concurrency,
                     completed_pairs=completed_pairs,
+                    model_ids_by_case=model_ids_by_case,
                     model_ids_by_case=model_assignments,
                 )
                 results.extend(chunk_results)

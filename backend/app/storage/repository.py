@@ -10,6 +10,13 @@ from pathlib import Path
 from typing import Iterator
 
 from ..core.config import PROJECT_ROOT, get_settings
+from ..core.progress import (
+    assign_test_units,
+    assigned_test_totals,
+    completed_test_counts,
+    logical_test_units,
+    per_model_case_totals,
+)
 from ..core.schemas import (
     Case,
     CasePage,
@@ -176,6 +183,9 @@ class SQLiteRepository:
                 )
                 for row in connection.execute("SELECT id FROM runs").fetchall():
                     self._reconcile_progress(connection, row["id"])
+            for row in connection.execute(
+                "SELECT id FROM runs WHERE per_model_total_json = '{}'"
+            ).fetchall():
             connection.execute(
                 """
                 INSERT OR IGNORE INTO schema_migrations(version, applied_at)
@@ -202,6 +212,13 @@ class SQLiteRepository:
                 """
                 INSERT OR IGNORE INTO schema_migrations(version, applied_at)
                 VALUES (2, ?)
+                """,
+                (iso_utc(),),
+            )
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+                VALUES (3, ?)
                 """,
                 (iso_utc(),),
             )
@@ -508,6 +525,8 @@ class SQLiteRepository:
         return chained
 
     @staticmethod
+    def _reconcile_progress(connection: sqlite3.Connection, run_id: str) -> None:
+        """Recompute logical progress from assigned test units and stored results."""
     def _reconcile_progress(
         connection: sqlite3.Connection,
         run_id: str,
@@ -522,6 +541,7 @@ class SQLiteRepository:
             return
         raw_config = json.loads(run_row["config_json"])
         config = RunConfig.model_validate(raw_config)
+        legacy_split_mode = "split_mode" not in raw_config
         legacy_config = "split_mode" not in raw_config
         case_rows = connection.execute(
             "SELECT * FROM cases WHERE run_id = ? ORDER BY rowid",
@@ -531,6 +551,13 @@ class SQLiteRepository:
             cases = [_case_from_row(row) for row in case_rows]
             allocation_batch_size = (
                 len(logical_test_units(cases))
+                if legacy_split_mode
+                else config.batch_size
+            )
+            assignments = assign_test_units(
+                cases,
+                config.models,
+                SplitMode.all if legacy_split_mode else config.split_mode,
                 if legacy_config
                 else config.batch_size
             )
@@ -558,6 +585,9 @@ class SQLiteRepository:
             per_model_total = per_model_case_totals(
                 config.batch_size,
                 config.models,
+                SplitMode.all if legacy_split_mode else config.split_mode,
+            )
+            per_model = {model_id: 0 for model_id in config.models}
                 SplitMode.all if legacy_config else config.split_mode,
             )
             per_model = {model_id: 0 for model_id in config.models}
@@ -571,6 +601,8 @@ class SQLiteRepository:
             WHERE id = ?
             """,
             (
+                sum(per_model_total.values()),
+                sum(per_model.values()),
                 total,
                 completed,
                 json.dumps(per_model, sort_keys=True),

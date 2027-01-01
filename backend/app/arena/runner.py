@@ -29,7 +29,7 @@ async def run_arena(
     completed_pairs: set[tuple[str, str]] | None = None,
     model_ids_by_case: Mapping[str, Sequence[str]] | None = None,
 ) -> list[Result]:
-    """Dispatch every case to every selected model with bounded concurrency."""
+    """Dispatch assigned case/model pairs with bounded concurrency."""
 
     semaphore = asyncio.Semaphore(max_concurrency)
 
