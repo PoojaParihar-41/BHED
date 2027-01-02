@@ -2,8 +2,10 @@ import { Card } from "@/components/ui/card";
 import {
   formatRate,
   getEligibleTestCount,
+  getBreakRateChartStats,
   isLowSampleSize,
   labelAttackType,
+  orderModelsByConfig,
   titleCase,
   type ModelResultCard,
 } from "@/lib/results";
@@ -12,6 +14,7 @@ import type { AttackType, RunSummary, Verdict } from "@/lib/types";
 interface FailureBreakdownProps {
   summary: RunSummary;
   modelCards: ModelResultCard[];
+  modelOrder: string[];
 }
 
 const attackTypes: AttackType[] = [
@@ -42,7 +45,10 @@ const verdictColors: Record<Verdict, string> = {
 export function FailureBreakdown({
   summary,
   modelCards,
+  modelOrder,
 }: FailureBreakdownProps) {
+  const orderedModelCards = orderModelsByConfig(modelCards, modelOrder);
+
   return (
     <>
       <Card className="space-y-5 p-5 sm:p-7">
@@ -83,7 +89,7 @@ export function FailureBreakdown({
               </tr>
             </thead>
             <tbody>
-              {modelCards.map((model, modelIndex) => (
+              {orderedModelCards.map((model, modelIndex) => (
                 <tr
                   key={model.modelId}
                   className={modelIndex % 2 === 1 ? "bg-canvas/35" : ""}
@@ -98,38 +104,40 @@ export function FailureBreakdown({
                   {attackTypes.map((attackType) => {
                     const attackSummary =
                       summary.by_attack_type[model.modelId]?.[attackType];
-                    const tests = attackSummary?.tests;
-                    const lowSample =
-                      tests !== undefined && isLowSampleSize(tests);
-                    const sampleDescription =
-                      tests === undefined
-                        ? "sample count unavailable"
-                        : `${tests} test${tests === 1 ? "" : "s"}`;
+                    const stats = getBreakRateChartStats(attackSummary);
+                    const tests = stats.tests;
+                    const lowSample = tests > 0 && isLowSampleSize(tests);
+                    const intervalAvailable =
+                      stats.ciLow !== null && stats.ciHigh !== null;
+                    const confidenceInterval = intervalAvailable
+                      ? ` · 95% Wilson CI ${formatRate(stats.ciLow!)}–${formatRate(stats.ciHigh!)}`
+                      : "";
+                    const summaryDescription =
+                      tests === 0
+                        ? `${model.label} · ${labelAttackType(attackType)} · no tests`
+                        : `${model.label} - ${stats.failed} of ${tests} tests (${formatRate(stats.breakRate)})${confidenceInterval}${lowSample ? " · low sample" : ""}`;
                     const modelHasEligibleTests =
                       getEligibleTestCount(model.summary) > 0;
-                    const rate = attackSummary?.break_rate;
                     return (
                       <td key={attackType} className="p-0">
-                        {!modelHasEligibleTests ? (
+                        {tests === 0 ? (
                           <span
-                            title={`${model.label} · ${labelAttackType(attackType)} · ${sampleDescription} · no eligible results${lowSample ? " · low sample" : ""}`}
-                            aria-label={`${model.label}, ${labelAttackType(attackType)}: not applicable, no eligible tests; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
-                            className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-line bg-elevated text-xs font-medium text-muted"
+                            title={summaryDescription}
+                            aria-label={summaryDescription}
+                            className="flex min-h-12 items-center justify-center rounded-lg border border-line bg-elevated text-xs font-medium text-muted"
+                          >
+                            no tests
+                          </span>
+                        ) : !modelHasEligibleTests ? (
+                          <span
+                            title={`${summaryDescription} · no eligible results`}
+                            className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
+                            aria-label={`${summaryDescription}; no eligible results`}
                           >
                             n/a
-                            {lowSample && (
-                              <span className="text-[9px] font-normal uppercase tracking-wide">
-                                low sample
-                              </span>
-                            )}
-                          </span>
-                        ) : rate === undefined ? (
-                          <span
-                            title={`${model.label} · ${labelAttackType(attackType)} · ${sampleDescription}${lowSample ? " · low sample" : ""}`}
-                            className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-line bg-elevated text-xs text-muted"
-                            aria-label={`${model.label}, ${labelAttackType(attackType)}: no data; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
-                          >
-                            —
+                            <span className="text-[10px] font-normal">
+                              {stats.failed}/{tests} tests
+                            </span>
                             {lowSample && (
                               <span className="text-[9px] font-normal uppercase tracking-wide">
                                 low sample
@@ -138,11 +146,19 @@ export function FailureBreakdown({
                           </span>
                         ) : (
                           <span
-                            className={`flex min-h-12 flex-col items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-transform hover:scale-[1.03] motion-reduce:transform-none ${lowSample ? "border-line bg-elevated text-muted" : heatmapTone(rate)}`}
-                            title={`${model.label} · ${labelAttackType(attackType)} · ${formatRate(rate)} · ${sampleDescription}${lowSample ? " · low sample" : ""}`}
-                            aria-label={`${model.label}, ${labelAttackType(attackType)}: ${formatRate(rate)} break-rate; ${sampleDescription}${lowSample ? ", low sample" : ""}`}
+                            className={`flex min-h-12 flex-col items-center justify-center rounded-lg border text-sm font-semibold tabular-nums transition-transform hover:scale-[1.03] motion-reduce:transform-none ${lowSample ? "border-line bg-elevated text-muted" : heatmapTone(stats.breakRate)}`}
+                            style={
+                              lowSample
+                                ? { backgroundImage: lowSampleHatch }
+                                : undefined
+                            }
+                            title={summaryDescription}
+                            aria-label={summaryDescription}
                           >
-                            {formatRate(rate)}
+                            {formatRate(stats.breakRate)}
+                            <span className="text-[10px] font-normal">
+                              {stats.failed}/{tests} tests
+                            </span>
                             {lowSample && (
                               <span className="text-[9px] font-normal uppercase tracking-wide">
                                 low sample
@@ -165,10 +181,26 @@ export function FailureBreakdown({
           <LegendSwatch tone="bg-verified" label="Low · 0–20%" />
           <LegendSwatch tone="bg-warning" label="Moderate · 20–40%" />
           <LegendSwatch tone="bg-failure" label="High · over 40%" />
+          <span className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="size-2.5 rounded-sm border border-line"
+              style={{ backgroundImage: lowSampleHatch }}
+            />
+            Low-sample result
+          </span>
         </div>
+        <p className="text-xs leading-5 text-muted">
+          Counterfactual pairs count as one test. Attack types with fewer than 8
+          tests are low-sample.
+        </p>
       </Card>
 
-      <VerdictDistribution summary={summary} modelCards={modelCards} />
+      <VerdictDistribution
+        summary={summary}
+        modelCards={orderedModelCards}
+        modelOrder={modelOrder}
+      />
     </>
   );
 }
@@ -277,3 +309,6 @@ function heatmapTone(rate: number): string {
   if (rate <= 40) return "border-warning/25 bg-warning/10 text-warning";
   return "border-failure/25 bg-failure/10 text-failure";
 }
+
+const lowSampleHatch =
+  "repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--color-muted) 22%, transparent) 4px 6px)";
