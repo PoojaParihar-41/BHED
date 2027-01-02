@@ -76,6 +76,7 @@ class HealthResponse(ApiModel):
     """Liveness endpoint response."""
 
     status: str
+    mock_llm: bool
 
 
 class ModelInfo(ApiModel):
@@ -88,7 +89,7 @@ class ModelInfo(ApiModel):
 
 
 class RunConfig(ApiModel):
-    """Immutable run inputs used for deterministic replay."""
+    """Immutable run inputs and the server-recorded provider execution mode."""
 
     domain: Domain
     attack_types: list[AttackType]
@@ -97,6 +98,7 @@ class RunConfig(ApiModel):
     split_mode: SplitMode = SplitMode.all
     temperature: float = Field(ge=0.0, le=2.0)
     seed: int
+    mock: bool = True
 
     @field_validator("models")
     @classmethod
@@ -248,6 +250,7 @@ class RunSummary(ApiModel):
     """Aggregate results grouped by model, attack type, and verdict."""
 
     run_id: str
+    mock: bool
     overall: dict[str, OverallMetric]
     by_attack_type: dict[str, dict[AttackType, Metric]]
     by_verdict: dict[str, dict[Verdict, NonNegativeInt]]

@@ -82,6 +82,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        if settings.mock_llm:
+            logger.warning(
+                "!!! MOCK_LLM=true: BHED is returning synthetic mock responses. "
+                "MOCK DATA - NOT EVIDENCE. Do not present these results as real evaluations. !!!"
+            )
         active_repository = repository or SQLiteRepository(settings.db_path)
         active_gateway = gateway or build_gateway(
             settings,

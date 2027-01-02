@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import logging
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
@@ -55,6 +57,80 @@ def mock_registry() -> ModelRegistry:
     return ModelRegistry.from_settings(
         Settings(_env_file=None, mock_llm=True)
     )
+
+
+def test_mock_mode_is_reported_and_warned_at_startup(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Mock mode is visible in health and cannot start silently."""
+
+    settings = make_settings(tmp_path / "mock-warning.sqlite3", mock_llm=True)
+    app = create_app(
+        SQLiteRepository(settings.db_path),
+        ProviderGateway(mock_registry(), {}, mock_llm=True, max_retries=0),
+        settings,
+    )
+    with caplog.at_level(logging.WARNING, logger="backend.app.main"):
+        with TestClient(app) as client:
+            health = client.get("/api/health")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "mock_llm": True}
+    assert "MOCK_LLM=true" in caplog.text
+    assert "MOCK DATA - NOT EVIDENCE" in caplog.text
+
+
+def test_run_config_uses_server_mock_mode_not_client_value(
+    tmp_path: Path,
+) -> None:
+    """The stored run mode comes from runtime settings, not request input."""
+
+    settings = make_settings(tmp_path / "real-mode.sqlite3", mock_llm=False)
+    repository = SQLiteRepository(settings.db_path)
+    gateway = ProviderGateway(
+        mock_registry(),
+        {},
+        mock_llm=False,
+        max_retries=0,
+    )
+
+    def no_cases(
+        config: RunConfig,
+        *,
+        run_id: str,
+        mock_llm: bool,
+    ) -> list[Case]:
+        del config, run_id, mock_llm
+        return []
+
+    coordinator = RunCoordinator(
+        repository,
+        gateway,
+        settings,
+        case_generator=no_cases,
+    )
+    config = RunConfig(
+        domain="general",
+        attack_types=["false_premise"],
+        batch_size=4,
+        models=[MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
+        split_mode="split",
+        temperature=0.0,
+        seed=41,
+        mock=True,
+    )
+
+    async def scenario() -> None:
+        await asyncio.to_thread(repository.initialize)
+        run_id = await coordinator.submit(config)
+        run = await asyncio.to_thread(repository.get_run, run_id)
+        assert run is not None
+        assert run.config.mock is False
+        await coordinator.wait_for_tasks()
+        await gateway.aclose()
+
+    asyncio.run(scenario())
 
 
 def run_config(
@@ -111,16 +187,20 @@ def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
     )
 
     with TestClient(app) as client:
-        created = client.post("/api/runs", json=run_config())
+        request = run_config()
+        request["mock"] = False  # the server's runtime mode must be authoritative
+        created = client.post("/api/runs", json=request)
         assert created.status_code == 202
         run_id = created.json()["run_id"]
         live_summary = client.get(f"/api/runs/{run_id}/summary")
         assert live_summary.status_code == 200
+        assert live_summary.json()["mock"] is True
         assert MOCK_MODEL_ID in live_summary.json()["overall"]
 
         run = wait_until_done(client, run_id)
         assert run["status"] == "done"
         assert run["config"]["split_mode"] == "split"
+        assert run["config"]["mock"] is True
         assert run["error"] is None
         assert run["progress"] == {
             "total": 4,
@@ -192,6 +272,8 @@ def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
         )
         assert valid_log.returncode == 0, valid_log.stderr
         export_data = json.loads(exported.content)
+        assert export_data["mock"] is True
+        assert export_data["config"]["mock"] is True
         assert export_data["seed"] == 41
         assert export_data["results"][0]["prev_hash"] == export_data["genesis_hash"]
         assert "How to reproduce" in export_data["reproduction"]
@@ -217,7 +299,10 @@ def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
         csv_export = client.get(f"/api/runs/{run_id}/export?format=csv")
         assert csv_export.status_code == 200
         assert csv_export.content.startswith(b"\xef\xbb\xbf")
-        assert "case_id" in csv_export.content.decode("utf-8-sig")
+        csv_text = csv_export.content.decode("utf-8-sig")
+        assert csv_text.splitlines()[0] == "MOCK DATA - NOT EVIDENCE"
+        assert "run_id,mock,case_id" in csv_text.splitlines()[1]
+        assert "True" in csv_text.splitlines()[2]
 
 
 def test_all_split_mode_runs_batch_for_each_model(tmp_path: Path) -> None:
@@ -845,7 +930,7 @@ def test_replay_reuses_stored_case_content_and_seed(tmp_path: Path) -> None:
     gateway = ProviderGateway(
         mock_registry(),
         {},
-        mock_llm=True,
+        mock_llm=False,
         max_retries=0,
     )
     app = create_app(
@@ -877,6 +962,7 @@ def test_replay_reuses_stored_case_content_and_seed(tmp_path: Path) -> None:
 
         assert replay_id != original_id
         assert replay_run["config"] == original_run["config"]
+        assert replay_run["config"]["mock"] is True
         assert replay_run["config"]["seed"] == original_run["config"]["seed"]
         assert len(replay_cases) == len(original_cases)
         semantic_fields = (

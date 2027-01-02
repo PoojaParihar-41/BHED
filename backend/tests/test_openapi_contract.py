@@ -12,7 +12,7 @@ OTHER_TEAM_OPERATIONS = {
     ("GET", "/api/patches/{}"),
 }
 EXPECTED_SCHEMA_FIELDS = {
-    "HealthResponse": {"status"},
+    "HealthResponse": {"status", "mock_llm"},
     "ModelInfo": {"model_id", "provider", "label", "is_target"},
     "RunConfig": {
         "domain",
@@ -22,6 +22,7 @@ EXPECTED_SCHEMA_FIELDS = {
         "split_mode",
         "temperature",
         "seed",
+        "mock",
     },
     "CreateRunRequest": {
         "domain",
@@ -31,6 +32,7 @@ EXPECTED_SCHEMA_FIELDS = {
         "split_mode",
         "temperature",
         "seed",
+        "mock",
     },
     "RunListItem": {"id", "domain", "status", "created_at", "batch_size", "models"},
     "RunProgress": {"total", "completed", "per_model", "per_model_total"},
@@ -95,6 +97,7 @@ EXPECTED_SCHEMA_FIELDS = {
     },
     "RunSummary": {
         "run_id",
+        "mock",
         "overall",
         "by_attack_type",
         "by_verdict",

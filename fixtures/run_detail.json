@@ -8,7 +8,8 @@
     "models": ["mock-groq-llama-3.3-70b", "mock-gemini-2.0-flash"],
     "split_mode": "all",
     "temperature": 0.2,
-    "seed": 41
+    "seed": 41,
+    "mock": true
   },
   "progress": {
     "total": 4,

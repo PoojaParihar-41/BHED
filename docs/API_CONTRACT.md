@@ -6,7 +6,7 @@ coordinating with the team.
 ## API
 
 ```text
-GET  /api/health
+GET  /api/health -> {status, mock_llm}
 GET  /api/models -> [{model_id, provider, label, is_target}]
 POST /api/runs {domain, attack_types[], batch_size, models[], split_mode?, temperature, seed} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
@@ -14,7 +14,7 @@ GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_
 POST /api/runs {domain, attack_types[], batch_size, models[], temperature, seed, split_mode?} -> {run_id}
 GET  /api/runs -> list of runs (id, domain, status, created_at, batch_size, models)
 GET  /api/runs/{id} -> {run_id, status, config, progress:{total, completed, per_model:{model_id:n}, per_model_total:{model_id:n}}, created_at, error}
-GET  /api/runs/{id}/summary -> {run_id, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, highlights:[case_id]}
+GET  /api/runs/{id}/summary -> {run_id, mock, overall:{model_id:{tests,failed,errors,break_rate,ci_low,ci_high}}, by_attack_type:{model_id:{attack_type:{tests,failed,break_rate}}}, by_verdict:{model_id:{VERDICT:n}}, highlights:[case_id]}
 GET  /api/runs/{id}/cases?model=&verdict=&attack_type=&page=&page_size= -> {items:[CaseWithResults], total}
 GET  /api/runs/{id}/cases/{case_id} -> CaseWithResults
 GET  /api/runs/{id}/export?format=json|csv -> file download
@@ -127,3 +127,15 @@ backend startup. These operational changes do not alter the v1 request shape.
 `RunConfig` adds optional `split_mode` (`balanced` or `all`, default
 `balanced`), and `RunProgress` adds `per_model_total`. This additive contract
 change requires review in the B1-PER-MODEL-TOTAL contract-change pull request.
+
+## Contract change proposed in B1-MOCK-GUARD
+
+- `GET /api/health` adds `mock_llm`, the backend's active provider mode.
+- The server records `config.mock` for every run. It is derived from
+  `MOCK_LLM`, not trusted from the request. Existing records without this field
+  default to `true` so legacy runs are not accidentally presented as real
+  evidence.
+- `GET /api/runs/{id}/summary` adds the run's `mock` flag.
+- JSON exports add top-level `mock`; CSV exports include a `mock` column and
+  begin with the exact `MOCK DATA - NOT EVIDENCE` line when the run is mocked.
+- Replay preserves the source run's mock flag.

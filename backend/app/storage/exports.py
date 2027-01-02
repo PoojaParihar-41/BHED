@@ -8,6 +8,7 @@ from typing import Any
 
 CSV_FIELDS = (
     "run_id",
+    "mock",
     "case_id",
     "attack_type",
     "domain",
@@ -52,6 +53,9 @@ def serialize_csv_export(export_data: Mapping[str, Any]) -> bytes:
     """Flatten cases and results into UTF-8-with-BOM CSV for spreadsheet apps."""
 
     output = io.StringIO(newline="")
+    is_mock = bool(export_data.get("mock", False))
+    if is_mock:
+        output.write("MOCK DATA - NOT EVIDENCE\r\n")
     writer = csv.DictWriter(output, fieldnames=CSV_FIELDS, extrasaction="ignore")
     writer.writeheader()
     run_id = str(export_data["run_id"])
@@ -61,6 +65,7 @@ def serialize_csv_export(export_data: Mapping[str, Any]) -> bytes:
         for result in results:
             row = {
                 "run_id": run_id,
+                "mock": is_mock,
                 "case_id": case.get("case_id", ""),
                 "attack_type": case.get("attack_type", ""),
                 "domain": case.get("domain", ""),

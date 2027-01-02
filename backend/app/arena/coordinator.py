@@ -52,22 +52,36 @@ class RunCoordinator:
         config: RunConfig,
         *,
         cases_override: list[Case] | None = None,
+        mock_override: bool | None = None,
     ) -> str:
         """Persist a queued run, schedule its lifecycle, and return its ID."""
 
-        for model_id in config.models:
+        run_config = config.model_copy(
+            update={
+                "mock": (
+                    self.settings.mock_llm
+                    if mock_override is None
+                    else mock_override
+                )
+            }
+        )
+        for model_id in run_config.models:
             try:
                 self.gateway.registry.get(model_id)
             except KeyError as exc:
                 raise ValueError(str(exc)) from exc
-            unavailable_reason = self.gateway.registry.availability_reason(model_id)
+            unavailable_reason = (
+                None
+                if run_config.mock
+                else self.gateway.registry.availability_reason(model_id)
+            )
             if unavailable_reason:
                 raise ValueError(
                     f"Model {model_id} is unavailable: {unavailable_reason}."
                 )
 
         run_id = str(uuid4())
-        await asyncio.to_thread(self.repository.create_run, run_id, config)
+        await asyncio.to_thread(self.repository.create_run, run_id, run_config)
         self._schedule(run_id, cases_override=cases_override)
         return run_id
 
@@ -136,7 +150,11 @@ class RunCoordinator:
                     }
                 )
             )
-        return await self.submit(replay_config, cases_override=replay_cases)
+        return await self.submit(
+            replay_config,
+            cases_override=replay_cases,
+            mock_override=source.config.mock,
+        )
 
     async def cancel(self, run_id: str) -> RunCancellationResponse | None:
         """Cancel active work using the existing terminal ``failed`` status."""
@@ -206,7 +224,7 @@ class RunCoordinator:
                     self.case_generator,
                     run.config,
                     run_id=run_id,
-                    mock_llm=self.settings.mock_llm,
+                    mock_llm=run.config.mock,
                 )
             await asyncio.to_thread(
                 self.repository.save_cases,

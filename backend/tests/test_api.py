@@ -17,11 +17,14 @@ def client() -> Iterator[TestClient]:
 
 
 def test_health_endpoint(client: TestClient) -> None:
-    """Health endpoint responds with an affirmative status."""
+    """Health exposes liveness and the active provider mode."""
 
     response = client.get("/api/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {
+        "status": "ok",
+        "mock_llm": app.state.settings.mock_llm,
+    }
 
 
 def test_models_endpoint_matches_contract(client: TestClient) -> None:

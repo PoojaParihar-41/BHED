@@ -1,5 +1,6 @@
 {
   "run_id": "run_demo_001",
+  "mock": true,
   "overall": {
     "mock-groq-llama-3.3-70b": {
       "tests": 2,

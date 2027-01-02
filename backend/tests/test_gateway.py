@@ -171,6 +171,61 @@ def test_mock_mode_routes_all_provider_models_to_mock() -> None:
     asyncio.run(scenario())
 
 
+def test_per_call_mock_override_survives_runtime_mode_changes() -> None:
+    """A run's stored mode overrides the gateway's process-default mode."""
+
+    async def scenario() -> None:
+        model = ModelDefinition(
+            model_id="groq/test-model",
+            provider="groq",
+            upstream_model_id="test-model",
+            label="Test model",
+            is_target=True,
+            rpm_limit=100,
+        )
+        forbidden_provider = FakeProvider(
+            handler=lambda: (_ for _ in ()).throw(
+                AssertionError("real provider must not be used for a mock run")
+            )
+        )
+        real_gateway = ProviderGateway(
+            ModelRegistry([model], mock_llm=False),
+            {"groq": forbidden_provider},
+            mock_llm=False,
+            max_retries=0,
+        )
+        mocked = await real_gateway.chat(
+            model.model_id,
+            [{"role": "user", "content": "Hello"}],
+            0.0,
+            41,
+            100,
+            mock_llm=True,
+        )
+        assert mocked.model_version == "bhed-mock-1"
+        assert forbidden_provider.calls == 0
+
+        real_provider = FakeProvider()
+        mock_default_gateway = ProviderGateway(
+            ModelRegistry([model], mock_llm=True),
+            {"groq": real_provider},
+            mock_llm=True,
+            max_retries=0,
+        )
+        real = await mock_default_gateway.chat(
+            model.model_id,
+            [{"role": "user", "content": "Hello"}],
+            0.0,
+            41,
+            100,
+            mock_llm=False,
+        )
+        assert real.text == "response from groq"
+        assert real_provider.calls == 1
+
+    asyncio.run(scenario())
+
+
 def test_groq_openai_compatible_request_is_normalized() -> None:
     """Groq adapter sends a compatible payload and normalizes its response."""
 

@@ -36,10 +36,13 @@ async def _repository_call(request: Request, method: str, *args: Any, **kwargs: 
 
 
 @router.get("/health", response_model=HealthResponse, tags=["system"])
-async def health() -> HealthResponse:
+async def health(request: Request) -> HealthResponse:
     """Return a lightweight liveness response."""
 
-    return HealthResponse(status="ok")
+    return HealthResponse(
+        status="ok",
+        mock_llm=request.app.state.settings.mock_llm,
+    )
 
 
 @router.get("/models", response_model=list[ModelInfo], tags=["models"])

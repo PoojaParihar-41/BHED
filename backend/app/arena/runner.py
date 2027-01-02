@@ -51,6 +51,7 @@ async def run_arena(
                     config.temperature,
                     config.seed,
                     MAX_RESPONSE_TOKENS,
+                    mock_llm=config.mock,
                 )
             result = Result(
                 result_id=uuid4().hex,

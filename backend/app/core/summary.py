@@ -12,10 +12,10 @@ from .metrics import (
 )
 from .schemas import (
     Case,
-    CreateRunRequest,
     Metric,
     OverallMetric,
     Result,
+    RunConfig,
     RunSummary,
     Verdict,
 )
@@ -63,7 +63,7 @@ summary_cache = SummaryCache()
 
 def build_run_summary(
     run_id: str,
-    config: CreateRunRequest,
+    config: RunConfig,
     cases: Sequence[Case],
     results: Sequence[Result],
 ) -> RunSummary:
@@ -122,6 +122,7 @@ def build_run_summary(
 
     return RunSummary(
         run_id=run_id,
+        mock=config.mock,
         overall=overall,
         by_attack_type=by_attack_type,
         by_verdict=by_verdict,
