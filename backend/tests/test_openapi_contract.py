@@ -188,6 +188,3 @@ def test_openapi_object_fields_match_the_contract() -> None:
     assert run_request["properties"]["models"]["minItems"] == 2
     assert run_request["properties"]["split_mode"]["default"] == "split"
     assert set(schemas["SplitMode"]["enum"]) == {"split", "all"}
-    assert run_request["properties"]["split_mode"]["default"] == "balanced"
-    split_mode = schemas["SplitMode"]
-    assert set(split_mode["enum"]) == {"balanced", "all"}

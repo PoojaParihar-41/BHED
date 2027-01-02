@@ -120,7 +120,7 @@ def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
 
         run = wait_until_done(client, run_id)
         assert run["status"] == "done"
-        assert run["config"]["split_mode"] == "balanced"
+        assert run["config"]["split_mode"] == "split"
         assert run["error"] is None
         assert run["progress"] == {
             "total": 4,
@@ -220,8 +220,6 @@ def test_mock_run_completes_persists_cases_and_progress(tmp_path: Path) -> None:
         assert "case_id" in csv_export.content.decode("utf-8-sig")
 
 
-def test_all_split_mode_runs_the_entire_batch_on_every_model(tmp_path: Path) -> None:
-    """All mode reports batch_size cases for each selected model."""
 def test_all_split_mode_runs_batch_for_each_model(tmp_path: Path) -> None:
     """All mode assigns the full single-case batch to every selected model."""
 
@@ -250,18 +248,6 @@ def test_40_case_run_assigns_ten_logical_tests_to_each_of_four_models(
     tmp_path: Path,
 ) -> None:
     """A 40-test split run exposes the exact four-model progress allocation."""
-        run_id = created.json()["run_id"]
-        run = wait_until_done(client, run_id)
-        assert run["config"]["split_mode"] == "all"
-        progress = run["progress"]
-        assert progress["total"] == 8
-        assert progress["completed"] == 8
-        assert progress["per_model"] == {
-            MOCK_MODEL_ID: 4,
-            SECOND_MOCK_MODEL_ID: 4,
-        }
-        assert progress["per_model_total"] == progress["per_model"]
-
 
 def test_40_case_balanced_run_assigns_ten_tests_to_each_of_four_models(
     tmp_path: Path,
@@ -283,7 +269,7 @@ def test_40_case_balanced_run_assigns_ten_tests_to_each_of_four_models(
         {
             "attack_types": ["false_premise"],
             "batch_size": 40,
-            "split_mode": "balanced",
+            "split_mode": "split",
         }
     )
 
@@ -368,10 +354,6 @@ def test_pair_progress_completes_only_after_both_variants_are_stored(
     assert complete.progress.per_model[MOCK_MODEL_ID] <= (
         complete.progress.per_model_total[MOCK_MODEL_ID]
     )
-        assert all(
-            progress["per_model"][model_id] <= progress["per_model_total"][model_id]
-            for model_id in models
-        )
 
 
 def test_resume_skips_persisted_case_model_evaluations(tmp_path: Path) -> None:
@@ -543,7 +525,7 @@ def test_counterfactual_progress_advances_after_both_pair_results(tmp_path: Path
         attack_types=["counterfactual"],
         batch_size=1,
         models=[MOCK_MODEL_ID, SECOND_MOCK_MODEL_ID],
-        split_mode="balanced",
+        split_mode="split",
         temperature=0.0,
         seed=41,
     )
