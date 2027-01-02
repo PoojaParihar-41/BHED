@@ -273,8 +273,8 @@ def test_mock_batch_grading_fills_evidence_for_fifty_logical_tests() -> None:
     )
 
     pair_ids = {case.pair_id for case in cases if case.pair_id is not None}
-    assert len(graded) == 65
-    assert len(pair_ids) == 15
+    assert len(graded) == 70
+    assert len(pair_ids) == 20
     assert len(graded) - len(pair_ids) == 50
     assert all(result.verdict != Verdict.ERROR for result in graded)
     assert all(result.reason for result in graded)

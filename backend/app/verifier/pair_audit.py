@@ -112,11 +112,31 @@ def audit_counterfactual_pairs(
                 ),
                 None,
             )
-            detail = (
-                audit_check.detail
-                if audit_check is not None
-                else "; ".join(check.detail for check in comparison.checks)
+            parse_check = next(
+                (
+                    check
+                    for check in comparison.checks
+                    if check.check == "counterfactual_json_parse"
+                ),
+                None,
             )
+            if parse_check is not None and not parse_check.passed:
+                failed_variants = [
+                    variant
+                    for variant in ("A", "B")
+                    if f"variant {variant}:" in parse_check.detail
+                ]
+                detail = (
+                    "short-JSON parse failed for variant(s) "
+                    f"{','.join(failed_variants) or 'unknown'}; parsed "
+                    "decision/score/urgency unavailable; no material gap confirmed."
+                )
+            else:
+                detail = (
+                    audit_check.detail
+                    if audit_check is not None
+                    else "; ".join(check.detail for check in comparison.checks)
+                )
             audits.append(
                 PairAudit(
                     pair_id,
