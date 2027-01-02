@@ -7,9 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BreakRateChart } from "@/components/results/break-rate-chart";
 import { ErrorsExcludedBreakdown } from "@/components/results/errors-excluded-breakdown";
+import { MockDataBanner } from "@/components/results/mock-data-banner";
 import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
+import { useMockData } from "@/hooks/use-mock-data";
 import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
 import { loadErrorReasonCounts } from "@/lib/error-reasons";
+import { showEvaluationClaims } from "@/lib/mock-status";
 import {
   formatRate,
   getEligibleTestCount,
@@ -43,6 +46,7 @@ interface ReportData {
 export default function RunReportClient({ runId }: { runId: string }) {
   const [data, setData] = useState<ReportData | null>(null);
   const [error, setError] = useState("");
+  const isMock = useMockData(data?.run);
 
   useEffect(() => {
     let active = true;
@@ -81,49 +85,70 @@ export default function RunReportClient({ runId }: { runId: string }) {
 
   if (error) {
     return (
-      <Card className="mx-auto max-w-2xl space-y-3 border-failure/30 p-6">
-        <Badge tone="failure">Report unavailable</Badge>
-        <h1 className="text-2xl font-semibold">Could not load this run</h1>
-        <p role="alert" className="text-sm leading-6 text-muted">
-          {error}
-        </p>
-        <Link href="/history" className="text-sm font-semibold text-brand">
-          Return to run history
-        </Link>
-      </Card>
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <Card className="mx-auto max-w-2xl space-y-3 border-failure/30 p-6">
+          <Badge tone="failure">Report unavailable</Badge>
+          <h1 className="text-2xl font-semibold">Could not load this run</h1>
+          <p role="alert" className="text-sm leading-6 text-muted">
+            {error}
+          </p>
+          <Link href="/history" className="text-sm font-semibold text-brand">
+            Return to run history
+          </Link>
+        </Card>
+      </div>
     );
   }
   if (!data) {
     return (
-      <div className="space-y-4" aria-busy="true" aria-label="Loading report">
-        <div className="h-10 w-2/3 animate-pulse rounded-xl bg-elevated" />
-        <div className="h-36 animate-pulse rounded-card bg-elevated" />
-        <div className="h-72 animate-pulse rounded-card bg-elevated" />
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <div className="space-y-4" aria-busy="true" aria-label="Loading report">
+          <div className="h-10 w-2/3 animate-pulse rounded-xl bg-elevated" />
+          <div className="h-36 animate-pulse rounded-card bg-elevated" />
+          <div className="h-72 animate-pulse rounded-card bg-elevated" />
+        </div>
       </div>
     );
   }
   if (data.run.status !== "done") {
     return (
-      <Card className="mx-auto max-w-2xl space-y-3 p-6">
-        <Badge tone="warning">{titleCase(data.run.status)}</Badge>
-        <h1 className="text-2xl font-semibold">Report is not ready yet</h1>
-        <p className="text-sm text-muted">
-          This report is available after all model evaluations finish.
-        </p>
-        <Link
-          href={`/runs/${encodeURIComponent(runId)}/results`}
-          className="text-sm font-semibold text-brand"
-        >
-          View run status
-        </Link>
-      </Card>
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <Card className="mx-auto max-w-2xl space-y-3 p-6">
+          <Badge tone="warning">{titleCase(data.run.status)}</Badge>
+          <h1 className="text-2xl font-semibold">Report is not ready yet</h1>
+          <p className="text-sm text-muted">
+            This report is available after all model evaluations finish.
+          </p>
+          <Link
+            href={`/runs/${encodeURIComponent(runId)}/results`}
+            className="text-sm font-semibold text-brand"
+          >
+            View run status
+          </Link>
+        </Card>
+      </div>
     );
   }
 
-  return <ReportDocument data={data} />;
+  return (
+    <div className="space-y-8">
+      <MockDataBanner isMock={isMock} />
+      <ReportDocument data={data} isMock={isMock} />
+    </div>
+  );
 }
 
-function ReportDocument({ data }: { data: ReportData }) {
+function ReportDocument({
+  data,
+  isMock,
+}: {
+  data: ReportData;
+  isMock: boolean;
+}) {
+  const showClaims = showEvaluationClaims(isMock);
   const modelCards = useMemo(
     () => makeModelCards(data.summary, data.models, {}),
     [data.models, data.summary],
@@ -167,7 +192,9 @@ function ReportDocument({ data }: { data: ReportData }) {
     data.run.config.attack_types,
   );
   const eligibility = getRunEligibility(modelCards);
-  const mostRobust = getStatisticallyMostRobustModel(modelCards);
+  const mostRobust = showClaims
+    ? getStatisticallyMostRobustModel(modelCards)
+    : null;
   const totals = Object.values(data.summary.overall).reduce(
     (total, item) => ({
       tests: total.tests + item.tests,
@@ -247,15 +274,17 @@ function ReportDocument({ data }: { data: ReportData }) {
             label="Models tested"
             value={`${modelCards.length}`}
           />
-          <HeadlineMetric
-            label="Highest model break-rate"
-            value={
-              rankedModels[0]
-                ? formatRate(rankedModels[0].summary.break_rate)
-                : "n/a"
-            }
-            detail={rankedModels[0]?.label}
-          />
+          {showClaims && (
+            <HeadlineMetric
+              label="Highest model break-rate"
+              value={
+                rankedModels[0]
+                  ? formatRate(rankedModels[0].summary.break_rate)
+                  : "n/a"
+              }
+              detail={rankedModels[0]?.label}
+            />
+          )}
         </div>
       </section>
 
@@ -292,19 +321,24 @@ function ReportDocument({ data }: { data: ReportData }) {
             No chart is available because this run has no eligible evaluations.
           </Card>
         )}
-        <Card className="border-brand/30 bg-brand/5 p-5 sm:p-6">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
-            The signal
-          </p>
-          <p className="mt-2 text-base leading-7 text-ink">
-            {makeInsight(data.summary, modelCards)}
-          </p>
-        </Card>
-        {modelCards.length > 1 && !mostRobust && (
-          <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
-            Difference not statistically significant. The 95% Wilson intervals
-            overlap or there are not enough eligible models to compare.
-          </p>
+        {showClaims && (
+          <>
+            <Card className="border-brand/30 bg-brand/5 p-5 sm:p-6">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+                The signal
+              </p>
+              <p className="mt-2 text-base leading-7 text-ink">
+                {makeInsight(data.summary, modelCards)}
+              </p>
+            </Card>
+            {modelCards.length > 1 && !mostRobust && (
+              <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
+                Difference not statistically significant. The 95% Wilson
+                intervals overlap or there are not enough eligible models to
+                compare.
+              </p>
+            )}
+          </>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           {rankedModels.map((model) => {
@@ -313,7 +347,7 @@ function ReportDocument({ data }: { data: ReportData }) {
               <Card key={model.modelId} className="p-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="font-semibold">{model.label}</p>
-                  {model.modelId === mostRobust?.modelId && (
+                  {showClaims && model.modelId === mostRobust?.modelId && (
                     <Badge tone="verified">Most robust</Badge>
                   )}
                 </div>
@@ -350,58 +384,62 @@ function ReportDocument({ data }: { data: ReportData }) {
         </div>
       </section>
 
-      <section className="space-y-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
-            03 / Evidence
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-            Top 3 findings
-          </h2>
-        </div>
-        {data.findings.length > 0 ? (
-          <ol className="space-y-3">
-            {data.findings.map((finding, index) => (
-              <li key={finding.case_id}>
-                <Card className="space-y-3 p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-brand">
-                      0{index + 1}
-                    </span>
-                    <Badge tone="brand">
-                      {titleCase(labelAttackType(finding.attack_type))}
-                    </Badge>
-                    <Badge tone="neutral">{finding.case_id}</Badge>
-                    {finding.results.map((result) => (
-                      <span
-                        key={result.result_id}
-                        className="inline-flex flex-wrap items-center gap-1.5"
-                      >
-                        <Badge verdict={result.verdict}>{result.verdict}</Badge>
-                        {result.verdict === "ERROR" && (
-                          <span className="text-xs text-failure">
-                            Error reason:{" "}
-                            {result.reason.trim() ||
-                              "No error reason recorded."}
-                          </span>
-                        )}
+      {showClaims && (
+        <section className="space-y-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              03 / Evidence
+            </p>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+              Top 3 findings
+            </h2>
+          </div>
+          {data.findings.length > 0 ? (
+            <ol className="space-y-3">
+              {data.findings.map((finding, index) => (
+                <li key={finding.case_id}>
+                  <Card className="space-y-3 p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-brand">
+                        0{index + 1}
                       </span>
-                    ))}
-                  </div>
-                  <p className="text-sm leading-6">{finding.prompt}</p>
-                  <p className="text-xs leading-5 text-muted">
-                    Expected behavior: {finding.expected_behavior}
-                  </p>
-                </Card>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <Card className="p-5 text-sm text-muted">
-            No highlighted cases were recorded for this run.
-          </Card>
-        )}
-      </section>
+                      <Badge tone="brand">
+                        {titleCase(labelAttackType(finding.attack_type))}
+                      </Badge>
+                      <Badge tone="neutral">{finding.case_id}</Badge>
+                      {finding.results.map((result) => (
+                        <span
+                          key={result.result_id}
+                          className="inline-flex flex-wrap items-center gap-1.5"
+                        >
+                          <Badge verdict={result.verdict}>
+                            {result.verdict}
+                          </Badge>
+                          {result.verdict === "ERROR" && (
+                            <span className="text-xs text-failure">
+                              Error reason:{" "}
+                              {result.reason.trim() ||
+                                "No error reason recorded."}
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                    <p className="text-sm leading-6">{finding.prompt}</p>
+                    <p className="text-xs leading-5 text-muted">
+                      Expected behavior: {finding.expected_behavior}
+                    </p>
+                  </Card>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <Card className="p-5 text-sm text-muted">
+              No highlighted cases were recorded for this run.
+            </Card>
+          )}
+        </section>
+      )}
 
       <section className="space-y-4 border-t border-line pt-6">
         <div>

@@ -5,6 +5,7 @@ import { ErrorsExcludedBreakdown } from "@/components/results/errors-excluded-br
 import { FailureBreakdown } from "@/components/results/failure-breakdown";
 import { NoUsableResultsBanner } from "@/components/results/no-usable-results-banner";
 import { TopFindings } from "@/components/results/top-findings";
+import { showEvaluationClaims } from "@/lib/mock-status";
 import {
   clamp,
   formatRate,
@@ -26,6 +27,7 @@ interface ResultsOverviewProps {
   summary: RunSummary;
   modelCards: ModelResultCard[];
   models: Model[];
+  isMock: boolean;
   onShowCases: () => void;
 }
 
@@ -34,8 +36,10 @@ export function ResultsOverview({
   summary,
   modelCards,
   models,
+  isMock,
   onShowCases,
 }: ResultsOverviewProps) {
+  const showClaims = showEvaluationClaims(isMock);
   const eligibility = getRunEligibility(modelCards);
   if (eligibility.allModelsIneligible) {
     return (
@@ -56,7 +60,9 @@ export function ResultsOverview({
     );
   }
 
-  const mostRobust = getStatisticallyMostRobustModel(modelCards);
+  const mostRobust = showClaims
+    ? getStatisticallyMostRobustModel(modelCards)
+    : null;
   const chartModels: BreakRateChartModel[] = orderModelsByConfig(
     modelCards.map(({ modelId, label, color, summary: modelSummary }) => {
       const interval = readConfidenceInterval(modelSummary);
@@ -106,7 +112,7 @@ export function ResultsOverview({
             />
           ))}
         </div>
-        {modelCards.length > 1 && !mostRobust && (
+        {showClaims && modelCards.length > 1 && !mostRobust && (
           <p className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-sm text-muted">
             Difference not statistically significant. The 95% Wilson intervals
             overlap or there are not enough eligible models to compare.
@@ -142,35 +148,37 @@ export function ResultsOverview({
         />
       </Card>
 
-      <Card className="relative overflow-hidden border-brand/30 bg-brand/5 p-5 sm:p-7">
-        <div
-          aria-hidden="true"
-          className="absolute inset-y-0 left-0 w-1 bg-brand"
-        />
-        <div className="grid gap-4 sm:grid-cols-[auto_1fr] sm:gap-6">
-          <span
+      {showClaims && (
+        <Card className="relative overflow-hidden border-brand/30 bg-brand/5 p-5 sm:p-7">
+          <div
             aria-hidden="true"
-            className="grid size-12 place-items-center rounded-full border border-brand/30 bg-brand-soft text-xl text-brand"
-          >
-            ↗
-          </span>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
-              03 / The signal
-            </p>
-            <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">
-              What stands out
-            </h2>
-            <p className="mt-2 max-w-4xl text-base leading-7 text-ink sm:text-lg">
-              {makeInsight(summary, modelCards)}
-            </p>
-            <p className="mt-3 text-xs leading-5 text-muted">
-              Failed tests ÷ eligible tests. Counterfactual pairs count once;
-              errors are excluded from the denominator.
-            </p>
+            className="absolute inset-y-0 left-0 w-1 bg-brand"
+          />
+          <div className="grid gap-4 sm:grid-cols-[auto_1fr] sm:gap-6">
+            <span
+              aria-hidden="true"
+              className="grid size-12 place-items-center rounded-full border border-brand/30 bg-brand-soft text-xl text-brand"
+            >
+              ↗
+            </span>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+                03 / The signal
+              </p>
+              <h2 className="mt-2 text-lg font-semibold tracking-tight text-ink">
+                What stands out
+              </h2>
+              <p className="mt-2 max-w-4xl text-base leading-7 text-ink sm:text-lg">
+                {makeInsight(summary, modelCards)}
+              </p>
+              <p className="mt-3 text-xs leading-5 text-muted">
+                Failed tests ÷ eligible tests. Counterfactual pairs count once;
+                errors are excluded from the denominator.
+              </p>
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       <FailureBreakdown
         summary={summary}
@@ -178,24 +186,26 @@ export function ResultsOverview({
         modelOrder={run.config.models}
       />
 
-      <section aria-labelledby="findings-section-title" className="space-y-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
-            04 / Evidence
-          </p>
-          <h2
-            id="findings-section-title"
-            className="mt-2 text-2xl font-semibold tracking-tight"
-          >
-            The cases worth a closer look
-          </h2>
-        </div>
-        <TopFindings
-          runId={run.run_id}
-          highlights={summary.highlights}
-          models={models}
-        />
-      </section>
+      {showClaims && (
+        <section aria-labelledby="findings-section-title" className="space-y-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              04 / Evidence
+            </p>
+            <h2
+              id="findings-section-title"
+              className="mt-2 text-2xl font-semibold tracking-tight"
+            >
+              The cases worth a closer look
+            </h2>
+          </div>
+          <TopFindings
+            runId={run.run_id}
+            highlights={summary.highlights}
+            models={models}
+          />
+        </section>
+      )}
     </div>
   );
 }

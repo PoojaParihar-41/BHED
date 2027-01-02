@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import { CasesTab, CasesTabFallback } from "@/components/results/cases-tab";
 import { ResultsOverview } from "@/components/results/overview";
 import { AutoPatchPanel } from "@/components/results/auto-patch-panel";
+import { MockDataBanner } from "@/components/results/mock-data-banner";
 import { ReproducibilityPanel } from "@/components/results/reproducibility-panel";
 import {
   NotFinishedState,
@@ -13,6 +14,7 @@ import {
   TabScaffold,
 } from "@/components/results/states";
 import { Card } from "@/components/ui/card";
+import { useMockData } from "@/hooks/use-mock-data";
 import { getRun, getRunCases, getRunSummary, listModels } from "@/lib/api";
 import {
   formatRunDate,
@@ -91,6 +93,7 @@ function RunResultsContent({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<ResultsTab>(initialTab);
+  const isMock = useMockData(data?.run);
 
   useEffect(() => {
     let active = true;
@@ -130,25 +133,48 @@ function RunResultsContent({
     };
   }, [id]);
 
-  if (loading) return <ResultsLoadingState />;
-  if (error) return <ResultsErrorState message={error} />;
+  if (loading)
+    return (
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <ResultsLoadingState />
+      </div>
+    );
+  if (error)
+    return (
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <ResultsErrorState message={error} />
+      </div>
+    );
   if (!data) {
     return (
-      <ResultsErrorState message="No result data was returned for this run." />
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <ResultsErrorState message="No result data was returned for this run." />
+      </div>
     );
   }
   if (data.run.status === "failed") {
     return (
-      <ResultsErrorState
-        message={
-          data.run.error ??
-          "This evaluation run failed before results were ready."
-        }
-      />
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <ResultsErrorState
+          message={
+            data.run.error ??
+            "This evaluation run failed before results were ready."
+          }
+        />
+      </div>
     );
   }
   if (data.run.status !== "done") {
-    return <NotFinishedState run={data.run} />;
+    return (
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <NotFinishedState run={data.run} />
+      </div>
+    );
   }
 
   const modelCards = makeModelCards(
@@ -158,13 +184,17 @@ function RunResultsContent({
   );
   if (modelCards.length === 0) {
     return (
-      <ResultsErrorState message="This completed run does not include any model summary data." />
+      <div className="space-y-8">
+        <MockDataBanner isMock={isMock} />
+        <ResultsErrorState message="This completed run does not include any model summary data." />
+      </div>
     );
   }
 
   const selectedTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
   return (
     <div className="space-y-8">
+      <MockDataBanner isMock={isMock} />
       <ResultsHeader run={data.run} modelCards={modelCards} />
 
       <nav
@@ -204,6 +234,7 @@ function RunResultsContent({
             summary={data.summary}
             modelCards={modelCards}
             models={data.models}
+            isMock={isMock}
             onShowCases={() => setActiveTab("cases")}
           />
         ) : activeTab === "cases" ? (
