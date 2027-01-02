@@ -94,16 +94,7 @@ export default function RunStatusPage() {
     if (pollingError) notify(pollingError.message, "failure");
   }, [casesPoll.error, notify, runPoll.error, summaryPoll.error]);
 
-  const modelTotals = run
-    ? getModelTotals(
-        run.config.split_mode === "all"
-          ? run.config.batch_size
-          : run.progress.total,
-        run.config.models,
-        run.progress.per_model_total,
-        run.config.split_mode,
-      )
-    : {};
+  const modelTotals = run ? getModelTotals(run.progress, run.config) : {};
   const overallTotal = Object.values(modelTotals).reduce(
     (total, modelTotal) => total + modelTotal,
     0,
@@ -180,15 +171,8 @@ export default function RunStatusPage() {
               {formatBatchDistribution(
                 run.config.batch_size,
                 run.config.models,
-                getModelTotals(
-                  run.config.split_mode === "all"
-                    ? run.config.batch_size
-                    : run.progress.total,
-                  run.config.models,
-                  run.progress.per_model_total,
-                  run.config.split_mode,
-                ),
                 language,
+                getModelTotals(run.progress, run.config),
               )}
             </p>
           )}

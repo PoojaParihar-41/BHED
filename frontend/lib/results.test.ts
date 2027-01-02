@@ -58,19 +58,27 @@ const summary: RunSummary = {
 
 describe("results view model", () => {
   it("uses explicit model totals and falls back to the even split", () => {
-    expect(getModelTotals(40, ["a", "b", "c"])).toEqual({
-      a: 14,
-      b: 13,
-      c: 13,
-    });
-    expect(getModelTotals(40, ["a", "b"], { a: 24 }, "split")).toEqual({
-      a: 24,
-      b: 20,
-    });
-    expect(getModelTotals(40, ["a", "b"], undefined, "all")).toEqual({
-      a: 40,
-      b: 40,
-    });
+    expect(
+      getModelTotals(
+        { total: 40 },
+        { batch_size: 40, models: ["a", "b", "c"] },
+      ),
+    ).toEqual({ a: 14, b: 13, c: 13 });
+    expect(
+      getModelTotals(
+        {
+          total: 40,
+          per_model_total: { a: 24 },
+        },
+        { batch_size: 40, models: ["a", "b"], split_mode: "split" },
+      ),
+    ).toEqual({ a: 24, b: 20 });
+    expect(
+      getModelTotals(
+        { total: 40 },
+        { batch_size: 40, models: ["a", "b"], split_mode: "all" },
+      ),
+    ).toEqual({ a: 40, b: 40 });
   });
 
   it("clamps displayed model progress to its assigned case total", () => {
@@ -93,14 +101,20 @@ describe("results view model", () => {
 
   it("formats batch distribution and eligible counts with per-model totals", () => {
     expect(
-      formatBatchDistribution(40, ["a", "b", "c"], {
+      formatBatchDistribution(40, ["a", "b", "c"], "en", {
         a: 14,
         b: 13,
         c: 13,
       }),
     ).toBe("40 cases split across 3 models: 14, 13 and 13");
-    expect(formatBatchDistribution(40, ["a", "b"], { a: 40, b: 40 })).toBe(
-      "Every model answers all 40 cases",
+    expect(
+      formatBatchDistribution(40, ["a", "b"], "en", { a: 40, b: 40 }),
+    ).toBe("Every model answers all 40 cases");
+    expect(formatBatchDistribution(40, ["a", "b", "c", "d"])).toBe(
+      "40 cases split across 4 models (10 each)",
+    );
+    expect(formatBatchDistribution(40, ["a", "b", "c"], "hi")).toBe(
+      "40 केस 3 मॉडलों में बाँटे गए: 14, 13, 13",
     );
     expect(formatEligibleCases(12, 10)).toBe("10 eligible of 10 cases");
   });

@@ -27,7 +27,7 @@ export interface RunRequest {
   models: string[];
   temperature: number;
   seed: number;
-  split_mode?: "split" | "all";
+  split_mode?: "split" | "balanced" | "all";
 }
 
 export interface RunCreated {

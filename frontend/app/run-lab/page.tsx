@@ -133,7 +133,15 @@ export default function RunLabPage() {
   const selectedModelCount = selectedModels.length;
   const minBatchSize = Math.max(4, selectedModelCount);
   const modelTotals = useMemo(
-    () => getModelTotals(batchSize, selectedModels, undefined, splitMode),
+    () =>
+      getModelTotals(
+        { total: batchSize },
+        {
+          batch_size: batchSize,
+          models: selectedModels,
+          split_mode: splitMode,
+        },
+      ),
     [batchSize, selectedModels, splitMode],
   );
   const estimatedCalls = Object.values(modelTotals).reduce(
@@ -535,8 +543,8 @@ export default function RunLabPage() {
                 {formatBatchDistribution(
                   batchSize,
                   selectedModels,
-                  modelTotals,
                   language,
+                  modelTotals,
                 )}
               </p>
               <p className="text-sm text-muted">
