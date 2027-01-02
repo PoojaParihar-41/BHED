@@ -31,13 +31,6 @@ from ..core.schemas import (
     SplitMode,
     Verdict,
 )
-from ..core.progress import (
-    assigned_test_totals,
-    assign_test_units,
-    completed_test_counts,
-    logical_test_units,
-    per_model_case_totals,
-)
 from .hash_chain import (
     calculate_cases_hash,
     calculate_entry_hash,
@@ -186,17 +179,6 @@ class SQLiteRepository:
             for row in connection.execute(
                 "SELECT id FROM runs WHERE per_model_total_json = '{}'"
             ).fetchall():
-            connection.execute(
-                """
-                INSERT OR IGNORE INTO schema_migrations(version, applied_at)
-                VALUES (3, ?)
-                """,
-                (iso_utc(),),
-            )
-            uninitialized_progress = connection.execute(
-                "SELECT id FROM runs WHERE per_model_total_json = '{}'"
-            ).fetchall()
-            for row in uninitialized_progress:
                 self._reconcile_progress(connection, row["id"])
             legacy_runs = connection.execute(
                 "SELECT id FROM runs WHERE genesis_hash = ''"
@@ -527,11 +509,6 @@ class SQLiteRepository:
     @staticmethod
     def _reconcile_progress(connection: sqlite3.Connection, run_id: str) -> None:
         """Recompute logical progress from assigned test units and stored results."""
-    def _reconcile_progress(
-        connection: sqlite3.Connection,
-        run_id: str,
-    ) -> None:
-        """Rebuild plan/completion counters from the immutable run plan and results."""
 
         run_row = connection.execute(
             "SELECT config_json FROM runs WHERE id = ?",
@@ -542,7 +519,6 @@ class SQLiteRepository:
         raw_config = json.loads(run_row["config_json"])
         config = RunConfig.model_validate(raw_config)
         legacy_split_mode = "split_mode" not in raw_config
-        legacy_config = "split_mode" not in raw_config
         case_rows = connection.execute(
             "SELECT * FROM cases WHERE run_id = ? ORDER BY rowid",
             (run_id,),
@@ -558,14 +534,6 @@ class SQLiteRepository:
                 cases,
                 config.models,
                 SplitMode.all if legacy_split_mode else config.split_mode,
-                if legacy_config
-                else config.batch_size
-            )
-            split_mode = SplitMode.all if legacy_config else config.split_mode
-            assignments = assign_test_units(
-                cases,
-                config.models,
-                split_mode,
                 batch_size=allocation_batch_size,
             )
             per_model_total = assigned_test_totals(assignments)
@@ -588,11 +556,6 @@ class SQLiteRepository:
                 SplitMode.all if legacy_split_mode else config.split_mode,
             )
             per_model = {model_id: 0 for model_id in config.models}
-                SplitMode.all if legacy_config else config.split_mode,
-            )
-            per_model = {model_id: 0 for model_id in config.models}
-        total = sum(per_model_total.values())
-        completed = sum(per_model.values())
         connection.execute(
             """
             UPDATE runs
@@ -603,8 +566,6 @@ class SQLiteRepository:
             (
                 sum(per_model_total.values()),
                 sum(per_model.values()),
-                total,
-                completed,
                 json.dumps(per_model, sort_keys=True),
                 json.dumps(per_model_total, sort_keys=True),
                 run_id,
