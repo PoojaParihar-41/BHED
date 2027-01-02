@@ -1,6 +1,7 @@
 /** Pure, typed presentation helpers for the run-results overview. */
 import type {
   AttackType,
+  AttackTypeSummary,
   Model,
   OverallModelSummary,
   RunConfig,
@@ -23,11 +24,21 @@ export interface BreakRateChartModel {
   modelId: string;
   label: string;
   color: string;
+  ciLow?: number | null;
+  ciHigh?: number | null;
 }
 
 export interface BreakRateChartPoint {
   attackType: AttackType;
   [modelId: string]: number | string | null;
+}
+
+export interface BreakRateChartStats {
+  tests: number;
+  failed: number;
+  breakRate: number;
+  ciLow: number | null;
+  ciHigh: number | null;
 }
 
 export interface ConfidenceInterval {
@@ -142,6 +153,8 @@ export function formatEligibleCases(
   return language === "hi"
     ? `${safeTotal} में से ${safeEligible} योग्य केस`
     : `${safeEligible} eligible of ${safeTotal} cases`;
+}
+
 export interface RunEligibility {
   eligibleTests: number;
   errors: number;
@@ -193,27 +206,119 @@ export function makeModelCards(
 export function makeChartData(
   summary: RunSummary,
   models: BreakRateChartModel[],
+  configuredAttackTypes?: AttackType[],
 ): BreakRateChartPoint[] {
-  const attackTypes = Array.from(
+  const summaryAttackTypes = Array.from(
     new Set(
       models.flatMap((model) =>
         Object.keys(summary.by_attack_type[model.modelId] ?? {}),
       ),
     ),
   ) as AttackType[];
+  const attackTypes = Array.from(
+    new Set([...(configuredAttackTypes ?? []), ...summaryAttackTypes]),
+  );
 
   return attackTypes.map((attackType) => {
     const point: BreakRateChartPoint = { attackType };
     for (const model of models) {
-      const overall = summary.overall[model.modelId];
-      point[model.modelId] =
-        overall && getEligibleTestCount(overall) > 0
-          ? (summary.by_attack_type[model.modelId]?.[attackType]?.break_rate ??
-            0)
-          : null;
+      const stats = getBreakRateChartStats(
+        summary.by_attack_type[model.modelId]?.[attackType],
+      );
+      point[model.modelId] = stats.breakRate;
+      point[chartMetricKey(model.modelId, "tests")] = stats.tests;
+      point[chartMetricKey(model.modelId, "failed")] = stats.failed;
+      point[chartMetricKey(model.modelId, "ci_low")] = stats.ciLow;
+      point[chartMetricKey(model.modelId, "ci_high")] = stats.ciHigh;
     }
     return point;
   });
+}
+
+export function getBreakRateChartStats(
+  summary: AttackTypeSummary | undefined,
+): BreakRateChartStats {
+  const tests =
+    typeof summary?.tests === "number" && Number.isFinite(summary.tests)
+      ? Math.max(0, Math.floor(summary.tests))
+      : 0;
+  const failed =
+    tests > 0 &&
+    typeof summary?.failed === "number" &&
+    Number.isFinite(summary.failed)
+      ? clamp(Math.floor(summary.failed), 0, tests)
+      : 0;
+  const computedRate = tests > 0 ? (failed / tests) * 100 : 0;
+  const breakRate =
+    tests > 0 &&
+    typeof summary?.break_rate === "number" &&
+    Number.isFinite(summary.break_rate)
+      ? summary.break_rate
+      : computedRate;
+  const interval = readAttackTypeConfidenceInterval(summary);
+
+  return {
+    tests,
+    failed,
+    breakRate,
+    ciLow: interval?.lower ?? null,
+    ciHigh: interval?.upper ?? null,
+  };
+}
+
+export function getBreakRateChartPointStats(
+  point: BreakRateChartPoint,
+  modelId: string,
+): BreakRateChartStats {
+  return {
+    tests: readChartMetric(point, modelId, "tests") ?? 0,
+    failed: readChartMetric(point, modelId, "failed") ?? 0,
+    breakRate: typeof point[modelId] === "number" ? point[modelId] : 0,
+    ciLow: readChartMetric(point, modelId, "ci_low"),
+    ciHigh: readChartMetric(point, modelId, "ci_high"),
+  };
+}
+
+export function readAttackTypeConfidenceInterval(
+  summary: AttackTypeSummary | undefined,
+): ConfidenceInterval | null {
+  if (!summary) return null;
+  const metrics = summary as AttackTypeSummary & {
+    ci_low?: unknown;
+    ci_high?: unknown;
+  };
+  if (
+    typeof metrics.ci_low !== "number" ||
+    !Number.isFinite(metrics.ci_low) ||
+    typeof metrics.ci_high !== "number" ||
+    !Number.isFinite(metrics.ci_high)
+  ) {
+    return null;
+  }
+
+  return { lower: metrics.ci_low, upper: metrics.ci_high };
+}
+
+export function orderModelsByConfig<T extends { modelId: string }>(
+  models: T[],
+  configuredModelIds: string[],
+): T[] {
+  const order = new Map(
+    configuredModelIds.map((modelId, index) => [modelId, index]),
+  );
+  return models
+    .map((model, originalIndex) => ({ model, originalIndex }))
+    .sort((first, second) => {
+      const firstOrder = order.get(first.model.modelId);
+      const secondOrder = order.get(second.model.modelId);
+      if (firstOrder === undefined && secondOrder === undefined) {
+        return first.originalIndex - second.originalIndex;
+      }
+      if (firstOrder === undefined) return 1;
+      if (secondOrder === undefined) return -1;
+      return firstOrder - secondOrder;
+    })
+    .map(({ model }) => model);
 }
 
 export function getEligibleTestCount(
@@ -431,6 +536,22 @@ export function formatRunDate(value: string): string {
     minute: "2-digit",
     timeZone: "UTC",
   }).format(date)} UTC`;
+}
+
+function chartMetricKey(
+  modelId: string,
+  metric: "tests" | "failed" | "ci_low" | "ci_high",
+): string {
+  return `__chart_${metric}_${modelId}`;
+}
+
+function readChartMetric(
+  point: BreakRateChartPoint,
+  modelId: string,
+  metric: "tests" | "failed" | "ci_low" | "ci_high",
+): number | null {
+  const value = point[chartMetricKey(modelId, metric)];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 export function titleCase(value: string): string {

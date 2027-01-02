@@ -19,9 +19,10 @@ import {
   makeChartData,
   makeInsight,
   makeModelCards,
+  orderModelsByConfig,
   readConfidenceInterval,
   titleCase,
-  type ModelResultCard,
+  type BreakRateChartModel,
   type ErrorReasonCount,
 } from "@/lib/results";
 import type {
@@ -147,8 +148,24 @@ function ReportDocument({ data }: { data: ReportData }) {
       </Card>
     );
   }
-  const chartModels: ModelResultCard[] = modelCards;
-  const chartData = makeChartData(data.summary, chartModels);
+  const chartModels: BreakRateChartModel[] = orderModelsByConfig(
+    modelCards.map(({ modelId, label, color, summary: modelSummary }) => {
+      const interval = readConfidenceInterval(modelSummary);
+      return {
+        modelId,
+        label,
+        color,
+        ciLow: interval?.lower ?? null,
+        ciHigh: interval?.upper ?? null,
+      };
+    }),
+    data.run.config.models,
+  );
+  const chartData = makeChartData(
+    data.summary,
+    chartModels,
+    data.run.config.attack_types,
+  );
   const eligibility = getRunEligibility(modelCards);
   const mostRobust = getStatisticallyMostRobustModel(modelCards);
   const totals = Object.values(data.summary.overall).reduce(
@@ -264,7 +281,11 @@ function ReportDocument({ data }: { data: ReportData }) {
         </div>
         {eligible > 0 ? (
           <Card className="report-chart p-4 sm:p-6">
-            <BreakRateChart data={chartData} models={chartModels} />
+            <BreakRateChart
+              data={chartData}
+              models={chartModels}
+              modelOrder={data.run.config.models}
+            />
           </Card>
         ) : (
           <Card className="p-5 text-sm text-muted">

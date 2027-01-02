@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Model, RunSummary } from "./types";
+import type { AttackTypeSummary, Model, RunSummary } from "./types";
 import {
   formatBatchDistribution,
   formatEligibleCases,
   getRateTone,
   getModelProgress,
   getModelTotals,
+  getBreakRateChartPointStats,
+  getBreakRateChartStats,
   getEligibleTestCount,
   getRunEligibility,
   getStatisticallyMostRobustModel,
@@ -14,6 +16,8 @@ import {
   makeChartData,
   makeInsight,
   makeModelCards,
+  orderModelsByConfig,
+  readAttackTypeConfidenceInterval,
   readConfidenceInterval,
   wilsonInterval,
 } from "./results";
@@ -127,10 +131,23 @@ describe("results view model", () => {
       color,
     }));
 
-    expect(makeChartData(summary, chartModels)).toEqual([
-      { attackType: "code_mixed", "model-a": 60, "model-b": 20 },
-      { attackType: "counterfactual", "model-a": 20, "model-b": 20 },
+    const points = makeChartData(summary, chartModels);
+    expect(points.map(({ attackType }) => attackType)).toEqual([
+      "code_mixed",
+      "counterfactual",
     ]);
+    expect(getBreakRateChartPointStats(points[0], "model-a")).toEqual({
+      tests: 5,
+      failed: 3,
+      breakRate: 60,
+      ciLow: null,
+      ciHigh: null,
+    });
+    expect(getBreakRateChartPointStats(points[1], "model-b")).toMatchObject({
+      tests: 5,
+      failed: 1,
+      breakRate: 20,
+    });
   });
 
   it("summarizes the leading model's verdict and attack patterns", () => {
@@ -175,9 +192,20 @@ describe("results view model", () => {
     expect(makeInsight(allErrorSummary, cards)).toBe(
       "No eligible model results are available for this run.",
     );
-    expect(makeChartData(allErrorSummary, chartModels)).toEqual([
-      { attackType: "code_mixed", "model-a": null, "model-b": null },
-    ]);
+    const [chartPoint] = makeChartData(allErrorSummary, chartModels);
+    expect(chartPoint).toMatchObject({
+      "model-a": 0,
+      "model-b": 0,
+      "__chart_tests_model-a": 4,
+      "__chart_failed_model-a": 0,
+      "__chart_tests_model-b": 4,
+      "__chart_failed_model-b": 0,
+    });
+    expect(getBreakRateChartPointStats(chartPoint, "model-a")).toMatchObject({
+      tests: 4,
+      failed: 0,
+      breakRate: 0,
+    });
   });
 
   it("excludes one all-error model from rankings and chart rates", () => {
@@ -186,6 +214,13 @@ describe("results view model", () => {
       overall: {
         "model-a": { tests: 8, failed: 0, errors: 8, break_rate: 0 },
         "model-b": { tests: 20, failed: 2, errors: 0, break_rate: 10 },
+      },
+      by_attack_type: {
+        ...summary.by_attack_type,
+        "model-a": {
+          code_mixed: { tests: 0, failed: 0, break_rate: 0 },
+          counterfactual: { tests: 0, failed: 0, break_rate: 0 },
+        },
       },
     };
     const cards = makeModelCards(partiallyFailedSummary, models, {});
@@ -202,8 +237,10 @@ describe("results view model", () => {
     );
     expect(makeChartData(partiallyFailedSummary, chartModels)[0]).toMatchObject(
       {
-        "model-a": null,
+        "model-a": 0,
         "model-b": 20,
+        "__chart_tests_model-a": 0,
+        "__chart_tests_model-b": 5,
       },
     );
   });
@@ -302,6 +339,79 @@ describe("results view model", () => {
       { reason: "Provider timed out", count: 2 },
       { reason: "Invalid API key", count: 1 },
     ]);
+  });
+
+  it("keeps configured attack types with no tests and reads optional attack CIs", () => {
+    const summaryWithOptionalAttackCi: RunSummary = {
+      ...summary,
+      by_attack_type: {
+        ...summary.by_attack_type,
+        "model-a": {
+          ...summary.by_attack_type["model-a"],
+          code_mixed: {
+            tests: 4,
+            failed: 3,
+            break_rate: 75,
+            ci_low: 30,
+            ci_high: 95,
+          } as AttackTypeSummary & { ci_low: number; ci_high: number },
+        },
+      },
+    };
+    const chartModels = makeModelCards(summary, models, {}).map(
+      ({ modelId, label, color }) => ({ modelId, label, color }),
+    );
+    const points = makeChartData(summaryWithOptionalAttackCi, chartModels, [
+      "false_premise",
+      "code_mixed",
+    ]);
+
+    expect(points.map(({ attackType }) => attackType)).toEqual([
+      "false_premise",
+      "code_mixed",
+      "counterfactual",
+    ]);
+    expect(getBreakRateChartPointStats(points[0], "model-a")).toEqual({
+      tests: 0,
+      failed: 0,
+      breakRate: 0,
+      ciLow: null,
+      ciHigh: null,
+    });
+    expect(getBreakRateChartPointStats(points[1], "model-a")).toEqual({
+      tests: 4,
+      failed: 3,
+      breakRate: 75,
+      ciLow: 30,
+      ciHigh: 95,
+    });
+    expect(
+      readAttackTypeConfidenceInterval(
+        summaryWithOptionalAttackCi.by_attack_type["model-a"].code_mixed,
+      ),
+    ).toEqual({ lower: 30, upper: 95 });
+    expect(
+      getBreakRateChartStats({
+        tests: 0,
+        failed: 0,
+        break_rate: 0,
+      }),
+    ).toEqual({
+      tests: 0,
+      failed: 0,
+      breakRate: 0,
+      ciLow: null,
+      ciHigh: null,
+    });
+  });
+
+  it("orders chart model cards by the run's configured model order", () => {
+    const cards = makeModelCards(summary, models, {});
+    expect(
+      orderModelsByConfig([cards[1], cards[0]], ["model-a", "model-b"]).map(
+        ({ modelId }) => modelId,
+      ),
+    ).toEqual(["model-a", "model-b"]);
   });
 
   it("applies the green, amber, and red resilience thresholds", () => {

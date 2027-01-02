@@ -14,6 +14,7 @@ import {
   getStatisticallyMostRobustModel,
   makeChartData,
   makeInsight,
+  orderModelsByConfig,
   readConfidenceInterval,
   type BreakRateChartModel,
   type ModelResultCard,
@@ -56,12 +57,24 @@ export function ResultsOverview({
   }
 
   const mostRobust = getStatisticallyMostRobustModel(modelCards);
-  const chartModels: BreakRateChartModel[] = modelCards.map((model) => ({
-    modelId: model.modelId,
-    label: model.label,
-    color: model.color,
-  }));
-  const chartData = makeChartData(summary, chartModels);
+  const chartModels: BreakRateChartModel[] = orderModelsByConfig(
+    modelCards.map(({ modelId, label, color, summary: modelSummary }) => {
+      const interval = readConfidenceInterval(modelSummary);
+      return {
+        modelId,
+        label,
+        color,
+        ciLow: interval?.lower ?? null,
+        ciHigh: interval?.upper ?? null,
+      };
+    }),
+    run.config.models,
+  );
+  const chartData = makeChartData(
+    summary,
+    chartModels,
+    run.config.attack_types,
+  );
 
   return (
     <div className="space-y-7">
@@ -122,7 +135,11 @@ export function ResultsOverview({
             Grouped comparison · {run.config.attack_types.length} attack types
           </p>
         </div>
-        <BreakRateChart data={chartData} models={chartModels} />
+        <BreakRateChart
+          data={chartData}
+          models={chartModels}
+          modelOrder={run.config.models}
+        />
       </Card>
 
       <Card className="relative overflow-hidden border-brand/30 bg-brand/5 p-5 sm:p-7">
@@ -155,7 +172,11 @@ export function ResultsOverview({
         </div>
       </Card>
 
-      <FailureBreakdown summary={summary} modelCards={modelCards} />
+      <FailureBreakdown
+        summary={summary}
+        modelCards={modelCards}
+        modelOrder={run.config.models}
+      />
 
       <section aria-labelledby="findings-section-title" className="space-y-4">
         <div>
