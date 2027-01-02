@@ -45,7 +45,7 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
     first = generate_cases(config, mock_llm=True)
     second = generate_cases(config, mock_llm=True)
 
-    assert len(first) == 65
+    assert len(first) == 70
     assert [case.model_dump(mode="json") for case in first] == [
         case.model_dump(mode="json") for case in second
     ]
@@ -57,20 +57,20 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
         "false_premise",
         "cultural_legal",
     }
-    assert attack_counts["counterfactual"] == 30
+    assert attack_counts["counterfactual"] == 40
     assert all(
-        11 <= attack_counts[attack_type] <= 12
+        attack_counts[attack_type] == 10
         for attack_type in ("code_mixed", "false_premise", "cultural_legal")
     )
     assert all(case.expected_behavior and case.ground_truth for case in first)
-    assert len({case.case_id for case in first}) == 65
+    assert len({case.case_id for case in first}) == 70
 
     pairs = defaultdict(list)
     for case in first:
         if case.pair_id:
             pairs[case.pair_id].append(case)
     assert pairs
-    assert len(pairs) == 15
+    assert len(pairs) == 20
     for pair in pairs.values():
         assert {case.variant for case in pair} == {"A", "B"}
         variant_a, variant_b = sorted(pair, key=lambda case: case.variant or "")
@@ -162,13 +162,13 @@ def test_fifty_case_matrix_balances_selected_domains_and_attacks() -> None:
         logical_attack_counts[attack] += 1
         logical_combination_counts[(domain, attack)] += 1
 
-    assert len(cases) == 65
-    assert len(pair_ids) == 15
+    assert len(cases) == 70
+    assert len(pair_ids) == 20
     assert len(cases) - len(pair_ids) == 50
     assert max(logical_domain_counts.values()) - min(logical_domain_counts.values()) <= 1
-    assert logical_attack_counts["counterfactual"] == 15
+    assert logical_attack_counts["counterfactual"] == 20
     assert all(
-        11 <= logical_attack_counts[attack_type] <= 12
+        logical_attack_counts[attack_type] in {9, 10, 11}
         for attack_type in ("code_mixed", "false_premise", "cultural_legal")
     )
     assert all(count > 0 for count in logical_combination_counts.values())
@@ -197,9 +197,9 @@ def test_hundred_case_plan_aims_for_thirty_counterfactual_pairs() -> None:
         if case.pair_id:
             pairs[case.pair_id].append(case)
     counts = Counter(case.attack_type.value for case in cases)
-    assert len(cases) == 130
-    assert len(pairs) == 30
-    assert counts["counterfactual"] == 60
+    assert len(cases) == 140
+    assert len(pairs) == 40
+    assert counts["counterfactual"] == 80
     assert len(cases) - len(pairs) == 100
 
 
@@ -293,13 +293,13 @@ def test_forty_case_healthcare_summary_reports_per_attack_test_counts() -> None:
     summary = build_run_summary(run_id, config, cases, results)
     by_attack = summary.by_attack_type["model-a"]
 
-    assert len(cases) == 52
-    assert by_attack[AttackType.counterfactual].tests == 12
+    assert len(cases) == 56
+    assert by_attack[AttackType.counterfactual].tests == 16
     assert sum(metric.tests for metric in by_attack.values()) == 40
-    assert by_attack[AttackType.code_mixed].tests in {9, 10}
-    assert by_attack[AttackType.false_premise].tests in {9, 10}
-    assert by_attack[AttackType.cultural_legal].tests in {9, 10}
-    assert len({case.pair_id for case in cases if case.pair_id}) == 12
+    assert by_attack[AttackType.code_mixed].tests == 8
+    assert by_attack[AttackType.false_premise].tests == 8
+    assert by_attack[AttackType.cultural_legal].tests == 8
+    assert len({case.pair_id for case in cases if case.pair_id}) == 16
 
 
 def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
@@ -366,10 +366,10 @@ def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
 
     for model_id in run_config["models"]:
         by_attack = summary["by_attack_type"][model_id]
-        assert by_attack["counterfactual"]["tests"] == 12
-        assert by_attack["code_mixed"]["tests"] in {9, 10}
-        assert by_attack["false_premise"]["tests"] in {9, 10}
-        assert by_attack["cultural_legal"]["tests"] in {9, 10}
+        assert by_attack["counterfactual"]["tests"] == 16
+        assert by_attack["code_mixed"]["tests"] == 8
+        assert by_attack["false_premise"]["tests"] == 8
+        assert by_attack["cultural_legal"]["tests"] == 8
         assert sum(metric["tests"] for metric in by_attack.values()) == 40
 
 

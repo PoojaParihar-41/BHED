@@ -236,7 +236,7 @@ def _balanced_plan(
     batch_size: int,
     rng: random.Random,
 ) -> list[GenerationSlot]:
-    """Allocate 30% of logical tests to counterfactual pairs."""
+    """Allocate 40% of logical tests to pairs and split the rest evenly."""
 
     counterfactual_domains = [
         domain for domain in domains if AttackType.counterfactual in attacks
@@ -251,7 +251,7 @@ def _balanced_plan(
     pair_counts: dict[Domain, int] = {}
     if counterfactual_domains:
         if other_combinations:
-            pair_count = (batch_size * 3) // 10
+            pair_count = (batch_size * 4) // 10
             if batch_size > 0 and pair_count == 0:
                 pair_count = 1
             pair_count = min(pair_count, batch_size)
