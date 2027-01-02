@@ -120,10 +120,8 @@ function mockRunDetail(runId: string): RunDetail {
 
   const elapsed = Date.now() - run.startedAt;
   const modelTotals = getModelTotals(
-    run.config.batch_size,
-    run.config.models,
-    undefined,
-    run.config.split_mode,
+    { total: run.config.batch_size },
+    run.config,
   );
   const total = Object.values(modelTotals).reduce(
     (sum, modelTotal) => sum + modelTotal,

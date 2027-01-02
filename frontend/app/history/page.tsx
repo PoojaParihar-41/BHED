@@ -68,7 +68,10 @@ export default function HistoryPage() {
       > = Object.fromEntries(
         loadedRuns.map((run) => [
           run.id,
-          getModelTotals(run.batch_size, run.models),
+          getModelTotals(
+            { total: run.batch_size },
+            { batch_size: run.batch_size, models: run.models },
+          ),
         ]),
       );
       setModelTotalsByRun(distributions);
@@ -88,12 +91,8 @@ export default function HistoryPage() {
           if (detailResult.status === "fulfilled") {
             const detail = detailResult.value;
             distributions[run.id] = getModelTotals(
-              detail.config.split_mode === "all"
-                ? detail.config.batch_size
-                : detail.progress.total,
-              detail.config.models,
-              detail.progress.per_model_total,
-              detail.config.split_mode,
+              detail.progress,
+              detail.config,
             );
           }
           if (summaryResult.status === "rejected") {
@@ -298,9 +297,12 @@ export default function HistoryPage() {
                     {formatBatchDistribution(
                       run.batch_size,
                       run.models,
-                      modelTotalsByRun[run.id] ??
-                        getModelTotals(run.batch_size, run.models),
                       language,
+                      modelTotalsByRun[run.id] ??
+                        getModelTotals(
+                          { total: run.batch_size },
+                          { batch_size: run.batch_size, models: run.models },
+                        ),
                     )}
                   </dd>
                 </div>

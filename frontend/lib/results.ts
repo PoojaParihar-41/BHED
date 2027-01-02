@@ -70,20 +70,20 @@ export function getModelProgress(
 
 /** Resolve each model's case allowance from API totals or the configured mode. */
 export function getModelTotals(
-  total: number,
-  modelIds: string[],
-  providedTotals?: RunProgress["per_model_total"],
-  splitMode?: RunConfig["split_mode"],
+  progress: Pick<RunProgress, "total" | "per_model_total">,
+  config: Pick<RunConfig, "batch_size" | "models" | "split_mode">,
 ): Record<string, number> {
+  const total =
+    config.split_mode === "all" ? config.batch_size : progress.total;
   const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
   const fallback =
-    splitMode === "all"
-      ? Object.fromEntries(modelIds.map((modelId) => [modelId, safeTotal]))
-      : splitBatch(safeTotal, modelIds);
+    config.split_mode === "all"
+      ? Object.fromEntries(config.models.map((modelId) => [modelId, safeTotal]))
+      : splitBatch(safeTotal, config.models);
 
   return Object.fromEntries(
-    modelIds.map((modelId) => {
-      const provided = providedTotals?.[modelId];
+    config.models.map((modelId) => {
+      const provided = progress.per_model_total?.[modelId];
       const modelTotal =
         typeof provided === "number" &&
         Number.isFinite(provided) &&
@@ -99,8 +99,8 @@ export function getModelTotals(
 export function formatBatchDistribution(
   total: number,
   modelIds: string[],
-  modelTotals: Record<string, number>,
   language: "en" | "hi" = "en",
+  modelTotals: Record<string, number> = splitBatch(total, modelIds),
 ): string {
   if (modelIds.length === 0) return "";
   const shares = modelIds.map((modelId) => modelTotals[modelId] ?? 0);
@@ -142,6 +142,8 @@ export function formatEligibleCases(
   return language === "hi"
     ? `${safeTotal} में से ${safeEligible} योग्य केस`
     : `${safeEligible} eligible of ${safeTotal} cases`;
+}
+
 export interface RunEligibility {
   eligibleTests: number;
   errors: number;
