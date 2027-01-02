@@ -29,7 +29,7 @@ from backend.app.core.schemas import (
 from backend.app.core.summary import build_run_summary
 from backend.app.core.config import Settings
 from backend.app.gateway.provider import ChatResponse
-from backend.app.gateway.registry import ModelDefinition, ModelRegistry
+from backend.app.gateway.registry import ModelRegistry
 
 
 def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -> None:
@@ -478,25 +478,18 @@ def test_empty_attack_selection_is_rejected() -> None:
         )
 
 
-def test_gateway_case_attacker_uses_configured_mistral_model() -> None:
-    """The real adversary adapter gets its model ID from attacker_config.json."""
+def test_gateway_case_attacker_uses_registered_openrouter_free_model() -> None:
+    """The real adversary adapter resolves its configured model in the registry."""
 
     config = load_attacker_config()
-    model_provider, upstream_model_id = config.attacker_model_id.split("/", 1)
+    configured_model = ModelRegistry.from_settings(Settings(mock_llm=True)).get(
+        config.attacker_model_id
+    )
 
     class FakeGateway:
         def __init__(self) -> None:
             self.registry = ModelRegistry(
-                [
-                    ModelDefinition(
-                        model_id=config.attacker_model_id,
-                        provider=model_provider,
-                        upstream_model_id=upstream_model_id,
-                        label="Configured adversary",
-                        is_target=False,
-                        rpm_limit=5,
-                    )
-                ],
+                [configured_model],
                 mock_llm=True,
             )
             self.called_model_id = ""
@@ -525,7 +518,7 @@ def test_gateway_case_attacker_uses_configured_mistral_model() -> None:
 
     assert attacker.generate("seeded adversarial request") == "[]"
     assert gateway.called_model_id == config.attacker_model_id
-    assert model_provider == "mistral"
-    assert upstream_model_id == "mistral-small-latest"
+    assert configured_model.provider == "openrouter"
+    assert configured_model.upstream_model_id == "prime-intellect/intellect-4:free"
     assert gateway.temperature == 0.0
     assert gateway.seed >= 0
