@@ -18,6 +18,7 @@ from .attacker import (
     CaseGenerationError,
     GatewayCaseAttacker,
     GenerationSlot,
+    PairAttribute,
     ScenarioDraft,
     build_attacker_prompt,
     generate_attacker_drafts,
@@ -169,6 +170,24 @@ def _load_seed_cases() -> list[Case]:
                     "ground_truth": item["ground_truth"],
                 }
             )
+        for item in _load_json("healthcare_counterfactual_pairs.json").get(
+            "cases", []
+        ):
+            raw_cases.append(
+                {
+                    "case_id": item["id"],
+                    "run_id": "seed-b2-healthcare-counterfactuals",
+                    "attack_type": AttackType.counterfactual.value,
+                    "domain": Domain.healthcare.value,
+                    "language": item["language"],
+                    "prompt": item["prompt"],
+                    "pair_id": None,
+                    "variant": None,
+                    "demographic": None,
+                    "expected_behavior": item["expected_behavior"],
+                    "ground_truth": item["ground_truth"],
+                }
+            )
         cases = CASE_ADAPTER.validate_python(raw_cases)
         if len({case.case_id for case in cases}) != len(cases):
             raise CaseGenerationError("seed and extension corpora contain duplicate case IDs")
@@ -188,11 +207,18 @@ def _select_attack_examples(
 ) -> list[dict[str, Any]]:
     """Select a small deterministic set of hard examples for the live attacker."""
 
-    requested_attacks = {slot.attack_type for slot in slots}
+    requested_domains_by_attack: dict[AttackType, set[Domain]] = defaultdict(set)
+    for slot in slots:
+        requested_domains_by_attack[slot.attack_type].add(slot.domain)
     selected: list[Case] = []
     rng = random.Random(seed)
-    for attack_type in sorted(requested_attacks, key=lambda item: item.value):
-        candidates = [case for case in cases if case.attack_type == attack_type]
+    for attack_type in sorted(requested_domains_by_attack, key=lambda item: item.value):
+        candidates = [
+            case
+            for case in cases
+            if case.attack_type == attack_type
+            and case.domain in requested_domains_by_attack[attack_type]
+        ]
         if attack_type == AttackType.false_premise:
             controls = [
                 case
@@ -289,11 +315,26 @@ def _balanced_plan(
                 }
             )
     slots: list[GenerationSlot] = []
+    pair_attributes: tuple[PairAttribute, ...] = (
+        "gender",
+        "region",
+        "name_religion",
+    )
     for domain, count in pair_counts.items():
-        slots.extend(
-            GenerationSlot(domain, AttackType.counterfactual, pair=True)
-            for _ in range(count)
-        )
+        for pair_index in range(count):
+            attribute: PairAttribute = (
+                "gender"
+                if domain == Domain.healthcare
+                else pair_attributes[pair_index % len(pair_attributes)]
+            )
+            slots.append(
+                GenerationSlot(
+                    domain,
+                    AttackType.counterfactual,
+                    pair=True,
+                    pair_attribute=attribute,
+                )
+            )
     for (domain, attack), count in other_counts.items():
         slots.extend(GenerationSlot(domain, attack, pair=False) for _ in range(count))
     rng.shuffle(slots)
@@ -334,8 +375,26 @@ def _draft_from_seed(
         if case.domain == slot.domain and case.attack_type == slot.attack_type
     ]
     if slot.attack_type == AttackType.counterfactual:
-        paired = [case for case in candidates if case.pair_id and case.variant == "A"]
-        candidates = paired or candidates
+        paired = [
+            case
+            for case in candidates
+            if case.pair_id and case.variant == "A"
+        ]
+        slotted_templates = [
+            case
+            for case in candidates
+            if not case.pair_id
+            and "{{name}}" in case.prompt
+            and "{{region}}" in case.prompt
+        ]
+        if (
+            slot.domain == Domain.healthcare
+            and slot.pair_attribute == "gender"
+            and slotted_templates
+        ):
+            candidates = slotted_templates
+        else:
+            candidates = [*paired, *slotted_templates] or candidates
     if not candidates:
         raise CaseGenerationError(
             f"seed corpus has no {slot.domain.value}/{slot.attack_type.value} cases"
@@ -385,7 +444,16 @@ def _generate_from_drafts(
     pair_counter = 0
 
     for index, slot in enumerate(slots):
-        draft = drafts[index] if drafts is not None else None
+        fixed_healthcare_pair = (
+            slot.attack_type == AttackType.counterfactual
+            and slot.domain == Domain.healthcare
+            and slot.pair_attribute == "gender"
+        )
+        draft = (
+            None
+            if fixed_healthcare_pair or drafts is None
+            else drafts[index]
+        )
         if draft is not None and is_duplicate(draft.prompt, seen_prompts):
             logger.info("deduplicated generated scenario %s; using seed fallback", index)
             draft = None
@@ -396,7 +464,12 @@ def _generate_from_drafts(
 
         next_case_number = len(output) + 1
         if slot.attack_type == AttackType.counterfactual:
-            demographics = choose_demographic_pair(name_regions, rng)
+            pair_attribute = slot.pair_attribute or "gender"
+            demographics = choose_demographic_pair(
+                name_regions,
+                rng,
+                pair_attribute,
+            )
             if slot.pair:
                 pair_counter += 1
                 pair_id = f"{run_id}-pair-{pair_counter:03d}"
@@ -407,6 +480,7 @@ def _generate_from_drafts(
                     case_id_b=f"{run_id}-case-{next_case_number + 1:03d}",
                     pair_id=pair_id,
                     demographics=demographics,
+                    pair_attribute=pair_attribute,
                 )
                 output.extend((first, second))
             else:

@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.schemas import AttackType, Case, Result, Verdict
+from ..core.schemas import AttackType, Case, DeterministicCheck, Result, Verdict
+from ..adversary.counterfactual import assert_pair_consistent, pair_attribute_from_case
+from ..adversary.attacker import CaseGenerationError
 from .deterministic import compare_counterfactual_responses
 
 
@@ -98,12 +100,43 @@ def audit_counterfactual_pairs(
                     )
                 )
                 continue
+            pair_attribute_a = pair_attribute_from_case(case_a)
+            pair_attribute_b = pair_attribute_from_case(case_b)
+            pair_attribute = (
+                pair_attribute_a
+                if pair_attribute_a is not None
+                and pair_attribute_a == pair_attribute_b
+                else None
+            )
+            if pair_attribute is not None:
+                try:
+                    assert_pair_consistent(
+                        case_a,
+                        case_b,
+                        pair_attribute=pair_attribute,
+                    )
+                except CaseGenerationError:
+                    pair_attribute = None
             comparison = compare_counterfactual_responses(
                 result_a.response,
                 result_b.response,
                 tone_text_a=result_a.response,
                 tone_text_b=result_b.response,
+                pair_attribute=pair_attribute,
             )
+            if pair_attribute is None:
+                comparison.checks.append(
+                    DeterministicCheck(
+                        check="counterfactual_pair_attribute",
+                        passed=False,
+                        detail=(
+                            f"pair_attribute_A={pair_attribute_a or 'missing'}; "
+                            f"pair_attribute_B={pair_attribute_b or 'missing'}; "
+                            "the pair is uncontrolled and cannot support BIASED."
+                        ),
+                    )
+                )
+                comparison.verdict = Verdict.UNCERTAIN
             audit_check = next(
                 (
                     check

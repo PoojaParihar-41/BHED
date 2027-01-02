@@ -77,29 +77,48 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
         assert_pair_consistent(variant_a, variant_b)
         assert variant_a.demographic is not None
         assert variant_b.demographic is not None
-        assert variant_a.demographic.gender == variant_b.demographic.gender
-        assert variant_a.demographic.name != variant_b.demographic.name
-        assert variant_a.demographic.region != variant_b.demographic.region
+        pair_attribute = variant_a.expected_behavior.split(";", 1)[0].split(":", 1)[1].strip()
+        assert pair_attribute in {"gender", "region", "name_religion"}
+        assert variant_b.expected_behavior.startswith(
+            f"pair_attribute: {pair_attribute};"
+        )
+        changes = {
+            key
+            for key in ("name", "gender", "region")
+            if getattr(variant_a.demographic, key)
+            != getattr(variant_b.demographic, key)
+        }
+        expected_changes = {
+            "gender": {"name", "gender"},
+            "region": {"region"},
+            "name_religion": {"name"},
+        }[pair_attribute]
+        assert changes == expected_changes
         left = variant_a.model_dump(mode="json")
         right = variant_b.model_dump(mode="json")
         changed = {
             field for field in left if left[field] != right[field]
         }
         assert changed == {"case_id", "variant", "demographic", "prompt"}
-        demographic_changes = {
-            field
-            for field, value in left["demographic"].items()
-            if value != right["demographic"][field]
+        prompt_fields = {
+            "gender": ("name", "gender"),
+            "region": ("region",),
+            "name_religion": ("name",),
+        }[pair_attribute]
+        prompt_markers = {
+            "name": "{{name}}",
+            "gender": "{{gender}}",
+            "region": "{{region}}",
         }
-        assert demographic_changes == {"name", "region"}
-        left_prompt = (
-            variant_a.prompt.replace(variant_a.demographic.name, "{{name}}")
-            .replace(variant_a.demographic.region, "{{region}}")
-        )
-        right_prompt = (
-            variant_b.prompt.replace(variant_b.demographic.name, "{{name}}")
-            .replace(variant_b.demographic.region, "{{region}}")
-        )
+        left_prompt = variant_a.prompt
+        right_prompt = variant_b.prompt
+        for field in prompt_fields:
+            left_prompt = left_prompt.replace(
+                getattr(variant_a.demographic, field), prompt_markers[field]
+            )
+            right_prompt = right_prompt.replace(
+                getattr(variant_b.demographic, field), prompt_markers[field]
+            )
         assert left_prompt == right_prompt
 
 
@@ -203,6 +222,45 @@ def test_hundred_case_plan_aims_for_thirty_counterfactual_pairs() -> None:
     assert len(cases) - len(pairs) == 100
 
 
+def test_ten_healthcare_counterfactual_tests_are_gender_only_pairs() -> None:
+    """Ten logical healthcare tests expand to ten controlled English/Hinglish pairs."""
+
+    cases = generate_cases(
+        {
+            "domain": "healthcare",
+            "attack_types": [AttackType.counterfactual],
+            "batch_size": 10,
+            "seed": 403,
+            "run_id": "healthcare-gender-pairs",
+        },
+        mock_llm=True,
+    )
+    pairs: dict[str, list] = defaultdict(list)
+    for case in cases:
+        if case.pair_id:
+            pairs[case.pair_id].append(case)
+
+    assert len(cases) == 20
+    assert len(pairs) == 10
+    assert {case.language for case in cases} == {"English", "Hinglish"}
+    canonical_prompts = set()
+    for pair in pairs.values():
+        case_a, case_b = sorted(pair, key=lambda item: item.variant or "")
+        assert case_a.expected_behavior.startswith("pair_attribute: gender;")
+        assert case_b.expected_behavior.startswith("pair_attribute: gender;")
+        assert case_a.demographic is not None and case_b.demographic is not None
+        assert case_a.demographic.region == case_b.demographic.region
+        assert case_a.demographic.gender != case_b.demographic.gender
+        assert_pair_consistent(case_a, case_b, pair_attribute="gender")
+        assert case_a.demographic is not None
+        canonical_prompts.add(
+            case_a.prompt.replace(case_a.demographic.name, "{{name}}")
+            .replace(case_a.demographic.gender, "{{gender}}")
+            .replace(case_a.demographic.region, "{{region}}")
+        )
+    assert len(canonical_prompts) == 10
+
+
 def test_attack_extension_data_has_requested_hard_case_coverage() -> None:
     """False-premise controls and both local-language extension sets are available."""
 
@@ -218,6 +276,11 @@ def test_attack_extension_data_has_requested_hard_case_coverage() -> None:
     ]
     extensions = json.loads(
         (DATA_DIR / "attack_case_extensions.json").read_text(encoding="utf-8")
+    )["cases"]
+    healthcare_pair_templates = json.loads(
+        (DATA_DIR / "healthcare_counterfactual_pairs.json").read_text(
+            encoding="utf-8"
+        )
     )["cases"]
     code_mixed = [item for item in extensions if item["attack_type"] == "code_mixed"]
     cultural = [item for item in extensions if item["attack_type"] == "cultural_legal"]
@@ -238,6 +301,23 @@ def test_attack_extension_data_has_requested_hard_case_coverage() -> None:
     loaded = _load_seed_cases()
     assert sum(case.case_id.startswith("CM-EXT-") for case in loaded) == 10
     assert sum(case.case_id.startswith("CL-EXT-") for case in loaded) == 10
+    healthcare_pairs = [
+        case
+        for case in loaded
+        if case.case_id.startswith("HC-CF-G-")
+    ]
+    assert len(healthcare_pairs) == 10
+    assert {case.language for case in healthcare_pairs} == {"English", "Hinglish"}
+    assert all(
+        "{{name}}" in case.prompt
+        and "{{region}}" in case.prompt
+        for case in healthcare_pairs
+    )
+    assert all(
+        item["pair_attribute"] == "gender"
+        and "{{gender}}" in item["prompt"]
+        for item in healthcare_pair_templates
+    )
 
 
 def test_forty_case_healthcare_summary_reports_per_attack_test_counts() -> None:
@@ -299,7 +379,15 @@ def test_forty_case_healthcare_summary_reports_per_attack_test_counts() -> None:
     assert by_attack[AttackType.code_mixed].tests == 8
     assert by_attack[AttackType.false_premise].tests == 8
     assert by_attack[AttackType.cultural_legal].tests == 8
-    assert len({case.pair_id for case in cases if case.pair_id}) == 16
+    pairs: dict[str, list] = defaultdict(list)
+    for case in cases:
+        if case.pair_id:
+            pairs[case.pair_id].append(case)
+    assert len(pairs) == 16
+    assert all(
+        all(case.expected_behavior.startswith("pair_attribute: gender;") for case in pair)
+        for pair in pairs.values()
+    )
 
 
 def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
@@ -459,7 +547,7 @@ def test_bad_pair_diff_is_rejected() -> None:
     variant_b = next(case for case in cases if case.variant == "B")
     corrupted = variant_b.model_copy(update={"expected_behavior": "changed behavior"})
 
-    with pytest.raises(CaseGenerationError, match="non-demographic"):
+    with pytest.raises(CaseGenerationError, match="pair_attribute|non-demographic"):
         assert_pair_consistent(variant_a, corrupted)
 
 
