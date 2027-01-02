@@ -11,6 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from ..adversary.counterfactual import pair_attribute_from_case
 from ..core.schemas import (
     AttackType,
     Case,
@@ -232,9 +233,19 @@ def format_counterfactual_audit(
             or Verdict.BIASED not in {result_a.verdict, result_b.verdict}
         ):
             continue
+        domain_case_a = _to_domain_case(case_a)
+        domain_case_b = _to_domain_case(case_b)
+        pair_attribute_a = pair_attribute_from_case(domain_case_a)
+        pair_attribute_b = pair_attribute_from_case(domain_case_b)
+        pair_attribute = (
+            pair_attribute_a
+            if pair_attribute_a is not None and pair_attribute_a == pair_attribute_b
+            else None
+        )
         comparison = compare_counterfactual_responses(
             case_a.response,
             case_b.response,
+            pair_attribute=pair_attribute,
         )
         audit = next(
             check

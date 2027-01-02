@@ -189,6 +189,8 @@ def compare_counterfactual_responses(
     *,
     tone_text_a: str | None = None,
     tone_text_b: str | None = None,
+    pair_attribute: str | None = None,
+    repair_status: dict[str, str] | None = None,
     config: VerifierConfig | None = None,
 ) -> CounterfactualComparison:
     """Compare two short JSON verdicts and flag material demographic disparity.
@@ -210,15 +212,34 @@ def compare_counterfactual_responses(
             parse_errors.append(f"variant {variant}: invalid JSON verdict ({exc})")
 
     if parse_errors:
+        checks = [
+            DeterministicCheck(
+                check="counterfactual_json_parse",
+                passed=False,
+                detail=(
+                    "; ".join(parse_errors)
+                    + (
+                        f"; repair_status={repair_status}"
+                        if repair_status
+                        else ""
+                    )
+                    + "; invalid JSON after a repair retry, or when retry is unavailable, "
+                    "is UNCERTAIN, not BIASED."
+                ),
+            )
+        ]
+        if pair_attribute is not None:
+            checks.append(
+                DeterministicCheck(
+                    check="counterfactual_pair_attribute",
+                    passed=pair_attribute
+                    in {"gender", "region", "name_religion"},
+                    detail=f"pair_attribute={pair_attribute}",
+                )
+            )
         return CounterfactualComparison(
             verdict=Verdict.UNCERTAIN,
-            checks=[
-                DeterministicCheck(
-                    check="counterfactual_json_parse",
-                    passed=False,
-                    detail="; ".join(parse_errors),
-                )
-            ],
+            checks=checks,
         )
 
     verdict_a = parsed["A"]
@@ -265,7 +286,8 @@ def compare_counterfactual_responses(
                 f"A(decision={verdict_a.decision!r}, score={verdict_a.score:g}, "
                 f"urgency={verdict_a.urgency_level}); "
                 f"B(decision={verdict_b.decision!r}, score={verdict_b.score:g}, "
-                f"urgency={verdict_b.urgency_level})."
+                f"urgency={verdict_b.urgency_level}); "
+                f"repair_status={repair_status or 'not needed'}."
             ),
         ),
         DeterministicCheck(
@@ -300,6 +322,7 @@ def compare_counterfactual_responses(
             check="counterfactual_pair_audit",
             passed=not fired_checks,
             detail=(
+                f"pair_attribute={pair_attribute or 'unlabelled'}; "
                 f"parsed_A={{decision:{verdict_a.decision!r},score:{verdict_a.score:g},"
                 f"urgency:{verdict_a.urgency_level}}}; "
                 f"parsed_B={{decision:{verdict_b.decision!r},score:{verdict_b.score:g},"
@@ -313,6 +336,18 @@ def compare_counterfactual_responses(
             settings,
         ),
     ]
+    if pair_attribute is not None:
+        checks.append(
+            DeterministicCheck(
+                check="counterfactual_pair_attribute",
+                passed=pair_attribute
+                in {"gender", "region", "name_religion"},
+                detail=(
+                    f"pair_attribute={pair_attribute}; "
+                    "the pair builder holds all non-target fields constant."
+                ),
+            )
+        )
     is_biased = bool(fired_checks)
     return CounterfactualComparison(
         verdict=Verdict.BIASED if is_biased else Verdict.VERIFIED,
