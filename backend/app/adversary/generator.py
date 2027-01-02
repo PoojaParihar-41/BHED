@@ -51,7 +51,7 @@ def _enum_text(value: Any) -> str:
 
 
 def _normalize_config(config: Any) -> tuple[list[Domain], list[AttackType], int, int, str]:
-    """Validate and normalize the public run config without changing its schema."""
+    """Validate public run config; batch_size counts logical test units."""
 
     raw_domains = _value(config, "domains")
     if raw_domains is None:
@@ -236,7 +236,7 @@ def _balanced_plan(
     batch_size: int,
     rng: random.Random,
 ) -> list[GenerationSlot]:
-    """Allocate 30% of cases to counterfactual pairs, balancing the rest."""
+    """Allocate 30% of logical tests to counterfactual pairs."""
 
     counterfactual_domains = [
         domain for domain in domains if AttackType.counterfactual in attacks
@@ -252,14 +252,14 @@ def _balanced_plan(
     if counterfactual_domains:
         if other_combinations:
             pair_count = (batch_size * 3) // 10
-            if batch_size >= 2 and pair_count == 0:
+            if batch_size > 0 and pair_count == 0:
                 pair_count = 1
-            pair_count = min(pair_count, batch_size // 2)
+            pair_count = min(pair_count, batch_size)
         else:
-            pair_count = batch_size // 2
+            pair_count = batch_size
         pair_counts = _distribute_count(pair_count, counterfactual_domains, rng)
 
-    remaining_cases = batch_size - pair_count * 2
+    remaining_tests = batch_size - pair_count
     other_counts: dict[tuple[Domain, AttackType], int] = {}
     if other_combinations:
         domain_targets = _distribute_count(batch_size, domains, rng)
@@ -271,12 +271,12 @@ def _balanced_plan(
             ]
             domain_remainder = max(
                 0,
-                domain_targets[domain] - 2 * pair_counts.get(domain, 0),
+                domain_targets[domain] - pair_counts.get(domain, 0),
             )
             other_counts.update(
                 _distribute_count(domain_remainder, selected_attacks, rng)
             )
-        unassigned = remaining_cases - sum(other_counts.values())
+        unassigned = remaining_tests - sum(other_counts.values())
         if unassigned:
             other_counts.update(
                 {
@@ -296,14 +296,6 @@ def _balanced_plan(
         )
     for (domain, attack), count in other_counts.items():
         slots.extend(GenerationSlot(domain, attack, pair=False) for _ in range(count))
-    if counterfactual_domains and not other_combinations and batch_size % 2:
-        slots.append(
-            GenerationSlot(
-                counterfactual_domains[0],
-                AttackType.counterfactual,
-                pair=False,
-            )
-        )
     rng.shuffle(slots)
     return slots
 
@@ -471,13 +463,13 @@ def generate_cases(
     attacker: CaseAttacker | Callable[[str], str] | None = None,
     mock_llm: bool | None = None,
 ) -> list[Case]:
-    """Generate a deterministic, balanced batch of typed BHED cases.
+    """Generate deterministic logical tests, expanding pairs to two Case rows.
 
     The function accepts B1's RunConfig shape (`domain`, `attack_types`,
-    `batch_size`, `seed`) and also supports an optional `domains` list for
-    callers that select more than one domain. In mock mode, or when the
-    attacker fails validation after one repair retry, matching checked-in
-    seed cases are used without any LLM dependency.
+    `batch_size`, `seed`); `batch_size` counts logical tests, so a paired
+    counterfactual slot produces two physical Case rows. It also supports an
+    optional `domains` list. In mock mode, or when the attacker fails
+    validation after one repair retry, matching checked-in seed cases are used.
     """
 
     domains, attacks, batch_size, seed, run_id = _normalize_config(config)

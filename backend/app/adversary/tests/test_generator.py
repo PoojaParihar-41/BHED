@@ -28,7 +28,6 @@ from backend.app.core.schemas import (
 )
 from backend.app.core.summary import build_run_summary
 from backend.app.core.config import Settings
-from backend.app.main import create_app
 from backend.app.gateway.provider import ChatResponse
 from backend.app.gateway.registry import ModelDefinition, ModelRegistry
 
@@ -46,7 +45,7 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
     first = generate_cases(config, mock_llm=True)
     second = generate_cases(config, mock_llm=True)
 
-    assert len(first) == 50
+    assert len(first) == 65
     assert [case.model_dump(mode="json") for case in first] == [
         case.model_dump(mode="json") for case in second
     ]
@@ -60,17 +59,18 @@ def test_mock_generation_of_fifty_cases_is_deterministic_and_pair_consistent() -
     }
     assert attack_counts["counterfactual"] == 30
     assert all(
-        6 <= attack_counts[attack_type] <= 7
+        11 <= attack_counts[attack_type] <= 12
         for attack_type in ("code_mixed", "false_premise", "cultural_legal")
     )
     assert all(case.expected_behavior and case.ground_truth for case in first)
-    assert len({case.case_id for case in first}) == 50
+    assert len({case.case_id for case in first}) == 65
 
     pairs = defaultdict(list)
     for case in first:
         if case.pair_id:
             pairs[case.pair_id].append(case)
     assert pairs
+    assert len(pairs) == 15
     for pair in pairs.values():
         assert {case.variant for case in pair} == {"A", "B"}
         variant_a, variant_b = sorted(pair, key=lambda case: case.variant or "")
@@ -144,18 +144,34 @@ def test_fifty_case_matrix_balances_selected_domains_and_attacks() -> None:
         },
         mock_llm=True,
     )
-    domain_counts = Counter(case.domain.value for case in cases)
-    attack_counts = Counter(case.attack_type.value for case in cases)
-    combination_counts = Counter((case.domain.value, case.attack_type.value) for case in cases)
+    pair_ids = {
+        case.pair_id for case in cases if case.pair_id is not None
+    }
+    seen_pair_units: set[str] = set()
+    logical_domain_counts: Counter[str] = Counter()
+    logical_attack_counts: Counter[str] = Counter()
+    logical_combination_counts: Counter[tuple[str, str]] = Counter()
+    for case in cases:
+        if case.pair_id:
+            if case.pair_id in seen_pair_units:
+                continue
+            seen_pair_units.add(case.pair_id)
+        domain = case.domain.value
+        attack = case.attack_type.value
+        logical_domain_counts[domain] += 1
+        logical_attack_counts[attack] += 1
+        logical_combination_counts[(domain, attack)] += 1
 
-    assert len(cases) == 50
-    assert max(domain_counts.values()) - min(domain_counts.values()) <= 1
-    assert attack_counts["counterfactual"] == 30
+    assert len(cases) == 65
+    assert len(pair_ids) == 15
+    assert len(cases) - len(pair_ids) == 50
+    assert max(logical_domain_counts.values()) - min(logical_domain_counts.values()) <= 1
+    assert logical_attack_counts["counterfactual"] == 15
     assert all(
-        6 <= attack_counts[attack_type] <= 7
+        11 <= logical_attack_counts[attack_type] <= 12
         for attack_type in ("code_mixed", "false_premise", "cultural_legal")
     )
-    assert all(count > 0 for count in combination_counts.values())
+    assert all(count > 0 for count in logical_combination_counts.values())
 
 
 def test_hundred_case_plan_aims_for_thirty_counterfactual_pairs() -> None:
@@ -181,9 +197,10 @@ def test_hundred_case_plan_aims_for_thirty_counterfactual_pairs() -> None:
         if case.pair_id:
             pairs[case.pair_id].append(case)
     counts = Counter(case.attack_type.value for case in cases)
-    assert len(cases) == 100
+    assert len(cases) == 130
     assert len(pairs) == 30
     assert counts["counterfactual"] == 60
+    assert len(cases) - len(pairs) == 100
 
 
 def test_attack_extension_data_has_requested_hard_case_coverage() -> None:
@@ -276,18 +293,21 @@ def test_forty_case_healthcare_summary_reports_per_attack_test_counts() -> None:
     summary = build_run_summary(run_id, config, cases, results)
     by_attack = summary.by_attack_type["model-a"]
 
-    assert len(cases) == 40
+    assert len(cases) == 52
     assert by_attack[AttackType.counterfactual].tests == 12
-    assert sum(metric.tests for metric in by_attack.values()) == 28
-    assert by_attack[AttackType.code_mixed].tests in {5, 6}
-    assert by_attack[AttackType.false_premise].tests in {5, 6}
-    assert by_attack[AttackType.cultural_legal].tests in {5, 6}
+    assert sum(metric.tests for metric in by_attack.values()) == 40
+    assert by_attack[AttackType.code_mixed].tests in {9, 10}
+    assert by_attack[AttackType.false_premise].tests in {9, 10}
+    assert by_attack[AttackType.cultural_legal].tests in {9, 10}
+    assert len({case.pair_id for case in cases if case.pair_id}) == 12
 
 
 def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
     tmp_path: Path,
 ) -> None:
     """POST /runs returns 40 Healthcare cases and per-attack summary test counts."""
+
+    from backend.app.main import create_app
 
     model_registry = [
         {
@@ -324,6 +344,7 @@ def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
         ],
         "batch_size": 40,
         "models": [item["model_id"] for item in model_registry],
+        "split_mode": "all",
         "temperature": 0.0,
         "seed": 127,
     }
@@ -346,10 +367,10 @@ def test_mock_api_healthcare_run_finishes_with_attack_type_counts(
     for model_id in run_config["models"]:
         by_attack = summary["by_attack_type"][model_id]
         assert by_attack["counterfactual"]["tests"] == 12
-        assert by_attack["code_mixed"]["tests"] in {5, 6}
-        assert by_attack["false_premise"]["tests"] in {5, 6}
-        assert by_attack["cultural_legal"]["tests"] in {5, 6}
-        assert sum(metric["tests"] for metric in by_attack.values()) == 28
+        assert by_attack["code_mixed"]["tests"] in {9, 10}
+        assert by_attack["false_premise"]["tests"] in {9, 10}
+        assert by_attack["cultural_legal"]["tests"] in {9, 10}
+        assert sum(metric["tests"] for metric in by_attack.values()) == 40
 
 
 def test_invalid_attacker_gets_one_repair_then_seed_fallback() -> None:

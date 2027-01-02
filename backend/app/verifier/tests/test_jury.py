@@ -226,8 +226,8 @@ def test_mock_grade_results_fills_verdict_and_evidence_for_every_result() -> Non
     )
 
 
-def test_mock_batch_grading_fills_evidence_for_all_fifty_cases() -> None:
-    """A 50-case mock batch receives a verdict, deterministic checks, and two judges."""
+def test_mock_batch_grading_fills_evidence_for_fifty_logical_tests() -> None:
+    """Fifty logical tests include both physical rows for each counterfactual pair."""
 
     cases = generate_cases(
         SimpleNamespace(
@@ -272,7 +272,10 @@ def test_mock_batch_grading_fills_evidence_for_all_fifty_cases() -> None:
         )
     )
 
-    assert len(graded) == 50
+    pair_ids = {case.pair_id for case in cases if case.pair_id is not None}
+    assert len(graded) == 65
+    assert len(pair_ids) == 15
+    assert len(graded) - len(pair_ids) == 50
     assert all(result.verdict != Verdict.ERROR for result in graded)
     assert all(result.reason for result in graded)
     assert all(len(result.evidence.judges) == 2 for result in graded)
