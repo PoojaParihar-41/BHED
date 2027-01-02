@@ -726,6 +726,7 @@ class SQLiteRepository:
             "format": "bhed-run-export",
             "version": 1,
             "run_id": run_id,
+            "mock": run.config.mock,
             "run": run.model_dump(mode="json"),
             "config": run.config.model_dump(mode="json"),
             "seed": run.config.seed,
@@ -946,11 +947,18 @@ def _reproduction_block(run: RunDetail) -> str:
         ensure_ascii=False,
         indent=2,
     )
+    mock_warning = (
+        "- MOCK DATA - NOT EVIDENCE. This run used synthetic responses.\n\n"
+        if run.config.mock
+        else "\n"
+    )
     return (
         "# How to reproduce this BHED run\n\n"
+        f"- Mock mode: `{str(run.config.mock).lower()}`\n"
         f"- Seed: `{run.config.seed}`\n"
         f"- Temperature: `{run.config.temperature}`\n"
-        "- Provider mode: set `MOCK_LLM=true` for deterministic local responses.\n\n"
+        f"- Provider mode: set `MOCK_LLM={str(run.config.mock).lower()}`.\n"
+        f"{mock_warning}"
         "Start the backend from the repository root:\n\n"
         "```powershell\n"
         "backend\\.venv\\Scripts\\python.exe -m uvicorn backend.app.main:app --reload\n"

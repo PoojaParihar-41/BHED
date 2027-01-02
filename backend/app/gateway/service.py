@@ -38,7 +38,7 @@ class ProviderGateway:
         self.max_concurrency = max_concurrency
         self.provider_max_concurrency = provider_max_concurrency
         self.fallback_model_id = fallback_model_id
-        self._controls: dict[str, ProviderControls] = {}
+        self._controls: dict[tuple[str, bool], ProviderControls] = {}
 
     async def chat(
         self,
@@ -49,9 +49,11 @@ class ProviderGateway:
         max_tokens: int,
         *,
         fallback_model_ids: Sequence[str] | None = None,
+        mock_llm: bool | None = None,
     ) -> ChatResponse:
         """Retry transient errors, then try ordered cross-provider fallbacks."""
 
+        use_mock = self.mock_llm if mock_llm is None else mock_llm
         normalized_messages = [
             message
             if isinstance(message, ChatMessage)
@@ -59,7 +61,7 @@ class ProviderGateway:
             for message in messages
         ]
         model = self._resolve_model(model_id)
-        if not self.mock_llm and not self.registry.is_available(model_id):
+        if not use_mock and not self.registry.is_available(model_id):
             reason = self.registry.availability_reason(model_id) or "provider unavailable"
             raise ProviderError(
                 model.provider,
@@ -68,7 +70,12 @@ class ProviderGateway:
             )
         try:
             response = await self._call_model(
-                model, normalized_messages, temperature, seed, max_tokens
+                model,
+                normalized_messages,
+                temperature,
+                seed,
+                max_tokens,
+                mock_llm=use_mock,
             )
             return response.model_copy(update={"model_id_used": model.model_id})
         except ProviderError as primary_error:
@@ -78,6 +85,7 @@ class ProviderGateway:
             for fallback_model in self._configured_fallbacks(
                 model,
                 fallback_model_ids,
+                mock_llm=use_mock,
             ):
                 if (
                     fallback_model.provider == model.provider
@@ -101,6 +109,7 @@ class ProviderGateway:
                         temperature,
                         seed,
                         max_tokens,
+                        mock_llm=use_mock,
                     )
                     return response.model_copy(
                         update={"model_id_used": fallback_model.model_id}
@@ -113,6 +122,8 @@ class ProviderGateway:
         self,
         primary: ModelDefinition,
         fallback_model_ids: Sequence[str] | None,
+        *,
+        mock_llm: bool,
     ) -> list[ModelDefinition]:
         """Resolve the caller's ordered candidates or configured provider backups."""
 
@@ -129,7 +140,7 @@ class ProviderGateway:
                     continue
                 if (
                     fallback.provider != primary.provider
-                    and self.registry.is_available(fallback.model_id)
+                    and (mock_llm or self.registry.is_available(fallback.model_id))
                 ):
                     models.append(fallback)
             return models
@@ -141,6 +152,7 @@ class ProviderGateway:
             if (
                 fallback.model_id != primary.model_id
                 and fallback.provider != primary.provider
+                and (mock_llm or self.registry.is_available(fallback.model_id))
             ):
                 return [fallback]
         return []
@@ -162,8 +174,8 @@ class ProviderGateway:
                 "registry", "unknown_model", str(exc)
             ) from exc
 
-    def _get_provider(self, provider_name: str) -> Provider:
-        if self.mock_llm:
+    def _get_provider(self, provider_name: str, *, mock_llm: bool) -> Provider:
+        if mock_llm:
             return self.mock_provider
         try:
             return self.providers[provider_name]
@@ -174,19 +186,25 @@ class ProviderGateway:
                 f"No adapter is configured for {provider_name}.",
             ) from exc
 
-    def _get_controls(self, model: ModelDefinition) -> ProviderControls:
-        if model.provider not in self._controls:
-            self._controls[model.provider] = ProviderControls(
+    def _get_controls(
+        self,
+        model: ModelDefinition,
+        *,
+        mock_llm: bool,
+    ) -> ProviderControls:
+        key = (model.provider, mock_llm)
+        if key not in self._controls:
+            self._controls[key] = ProviderControls(
                 requests_per_minute=(
                     1_000_000
-                    if self.mock_llm
+                    if mock_llm
                     else self.registry.provider_rpm_limit(model.provider)
                 ),
                 max_concurrency=min(
                     self.max_concurrency, self.provider_max_concurrency
                 ),
             )
-        return self._controls[model.provider]
+        return self._controls[key]
 
     async def _call_model(
         self,
@@ -195,9 +213,11 @@ class ProviderGateway:
         temperature: float,
         seed: int,
         max_tokens: int,
+        *,
+        mock_llm: bool,
     ) -> ChatResponse:
-        provider = self._get_provider(model.provider)
-        controls = self._get_controls(model)
+        provider = self._get_provider(model.provider, mock_llm=mock_llm)
+        controls = self._get_controls(model, mock_llm=mock_llm)
         for attempt in range(self.max_retries + 1):
             try:
                 async with controls.semaphore:
